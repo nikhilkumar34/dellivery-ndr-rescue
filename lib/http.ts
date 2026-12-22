@@ -1,4 +1,5 @@
-import { start, turn } from './chat'
+import { demoState, start, turn } from './chat'
+import { locale, reasons } from './copy'
 import { Failure } from './db'
 
 export const respond = (data: unknown, status = 200) =>
@@ -20,9 +21,14 @@ export async function handle(req: Request, mode: 'eval' | 'demo', id?: string) {
         data.text.length > 1000
       )
         throw new Failure(400, 'invalid_message')
-      return respond(await turn(id, data.text.trim(), fetch, mode))
+      const result = await turn(id, data.text.trim(), fetch, mode)
+      return respond(mode === 'demo' ? { ...result, ui: await demoState(id) } : result)
     }
-    if (mode === 'demo') return respond(await start())
+    if (mode === 'demo') {
+      const reason = reasons.find((r) => r === data?.reason) ?? reasons[0]
+      const result = await start(undefined, { reason, language: locale(data?.language) })
+      return respond({ ...result, ui: await demoState(result.conversation_id) })
+    }
     if (
       typeof data?.awb !== 'string' ||
       !/^[\w-]{1,100}$/.test(data.awb) ||

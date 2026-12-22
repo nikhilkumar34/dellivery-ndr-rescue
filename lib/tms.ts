@@ -1,4 +1,6 @@
 import { type DB, Failure, seal, tenantId, transaction } from './db'
+import type { Address } from './address'
+import type { Language, Reason } from './copy'
 
 export type Report = {
   ndr_id: string
@@ -7,7 +9,8 @@ export type Report = {
   attempt_no: number
   attempted_at: string
   brand: string
-  customer?: { preferred_language?: string }
+  customer?: { preferred_language?: string; phone?: string }
+  address?: Partial<Address>
 }
 type Page = { data: Report[]; next_page: number | null }
 export type Slot = 'morning' | 'afternoon' | 'evening'
@@ -17,6 +20,8 @@ export type Shipment = {
   status: string
   opted_out: boolean
   next_attempt?: Proposal
+  address?: Partial<Address>
+  payment_mode?: string
   timeline: { event: string; detail: string }[]
 }
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -168,10 +173,27 @@ export class Tms {
       id,
     )
   }
-  demo() {
+  async serviceable(pin: string) {
+    if (!/^\d{6}$/.test(pin)) return false
+    const result = await this.request<{ serviceable: boolean; valid: boolean; pincode: string }>(
+      '/pincodes/' + pin,
+    )
+    if (String(result.pincode) !== pin || typeof result.serviceable !== 'boolean')
+      throw new Failure(502, 'pin_lookup_failed')
+    return result.valid !== false && result.serviceable
+  }
+  change(
+    awb: string,
+    path: 'address' | 'payment-mode' | 'rto' | 'opt-out',
+    payload: object,
+    id: string,
+  ) {
+    return this.request<Shipment>('/shipments/' + encodeURIComponent(awb) + '/' + path, payload, id)
+  }
+  demo(reason: Reason = 'CUSTOMER_NOT_REACHABLE', language: Language = 'en') {
     return this.request<Report>('/sandbox/ndr', {
-      reason_code: 'CUSTOMER_NOT_REACHABLE',
-      language: 'en',
+      reason_code: reason,
+      language,
       customer_name: 'Demo Customer',
     })
   }

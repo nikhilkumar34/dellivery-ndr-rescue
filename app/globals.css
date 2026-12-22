@@ -79,10 +79,73 @@ footer,
   gap: 8px;
 }
 .sandbox span {
+  display: inline-block;
+  margin-right: 6px;
   background: #db8642;
   width: 7px;
   height: 7px;
   border-radius: 100%;
+}
+.sandbox select,
+.quick button {
+  border: 1px solid #cdded9;
+  font: inherit;
+  font-weight: 600;
+  font-size: 14px;
+  background: white;
+  color: #095d50;
+  border-radius: 10px;
+  padding: 9px 12px;
+  cursor: pointer;
+}
+.sandbox strong {
+  font-weight: 500;
+  margin-right: 9px;
+}
+.quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.quick button:hover {
+  background: #e7f8f1;
+}
+.sandbox select:disabled {
+  opacity: 0.65;
+}
+.actions .primary {
+  min-width: 30%;
+}
+.choices button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.times button {
+  text-transform: capitalize;
+}
+@media (max-width: 760px) {
+  .sandbox strong {
+    display: none;
+  }
+  .sandbox select {
+    font-size: 12px;
+    padding: 8px 2px;
+    max-width: 116px;
+  }
+  .sandbox {
+    gap: 4px;
+  }
+  .bar {
+    width: 96%;
+  }
+}
+@media (max-width: 365px) {
+  .brand svg {
+    display: none;
+  }
+  .sandbox select {
+    max-width: 96px;
+  }
 }
 .workspace {
   display: grid;

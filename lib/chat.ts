@@ -1,9 +1,19 @@
 import { randomUUID } from 'node:crypto'
-import { type DB, Failure, locked, seal, transaction, unseal, withClient } from './db'
+import { type DB, Failure, locked, seal, transaction, unseal, withClient, tenantId } from './db'
 import { ingest, provisionDemo, Tms, type Proposal, type Report, type Shipment } from './tms'
-import { allowed, confirm, label, opening, propose } from './schedule'
+import { allowed } from './schedule'
+import { decide, summary, type Choice, type Draft } from './agent'
+import { locale, opener, say, reasons, type Reason, type Language } from './copy'
+import { language, stop } from './intent'
+import type { Address } from './address'
 
-type Action = { id: string; conversation: string; payload: Proposal & { note: string } }
+type Action = {
+  id: string
+  conversation: string
+  kind: Choice['kind'] | 'opt-out'
+  payload: Record<string, string>
+}
+type Demo = { reason: Reason; language: Language }
 type Case = {
   id: string
   tenant: string
@@ -11,9 +21,12 @@ type Case = {
   state: string
   credential: string
   demo: boolean
-  proposal: Proposal | null
+  proposal: (Partial<Proposal> & { sealed?: string }) | null
+  locale: Language
+  city_cipher?: string
+  contact_ref?: string
   version: number
-  reason: string
+  reason: Reason
 }
 async function event(db: DB, id: string, name: string, meta: object = {}) {
   await db.query('INSERT INTO ndr.timeline(conversation,event,metadata) VALUES($1,$2,$3)', [
@@ -60,20 +73,27 @@ async function demoKey(db: DB) {
     return key
   })
 }
-export function start(input?: { key: string; awb: string }) {
+export function start(input?: { key: string; awb: string }, demo?: Demo) {
   return withClient(async (db) => {
     const tms = new Tms(db, input?.key ?? (await demoKey(db)))
-    const r: Report = input ? await tms.find(input.awb) : await tms.demo()
+    const r: Report = input
+      ? await tms.find(input.awb)
+      : await tms.demo(demo?.reason, demo?.language)
     const snapshot = await tms.shipment(r.awb)
+    const phone = r.customer?.phone?.replace(/\D/g, '').slice(-10)
+    const ref = phone ? tenantId('contact:' + tms.tenant + ':' + phone) : null
+    const city = r.address?.city || snapshot.address?.city
+    const preferred = demo?.language ?? r.customer?.preferred_language
+    const lang = locale(preferred)
     return transaction(db, async () => {
       await tms.remember()
       await ingest(db, tms.tenant, r)
       const {
         rows: [created],
       } = await db.query(
-        `INSERT INTO ndr.conversations(tenant,ndr_id)
-        VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING id`,
-        [tms.tenant, r.ndr_id],
+        `INSERT INTO ndr.conversations(tenant,ndr_id,locale,city_cipher,contact_ref)
+        VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id`,
+        [tms.tenant, r.ndr_id, lang, city ? seal(city) : null, ref],
       )
       const {
         rows: [c],
@@ -82,10 +102,10 @@ export function start(input?: { key: string; awb: string }) {
         [tms.tenant, r.ndr_id],
       )
       const conversation_id: string = c.id
-      const suppressed = await db.query('SELECT 1 FROM ndr.opt_outs WHERE tenant=$1 AND awb=$2', [
-        tms.tenant,
-        r.awb,
-      ])
+      const suppressed = await db.query(
+        'SELECT 1 FROM ndr.opt_outs WHERE tenant=$1 AND (awb=$2 OR contact_ref=$3)',
+        [tms.tenant, r.awb, ref],
+      )
       if (snapshot.opted_out || suppressed.rowCount || c.state === 'stopped') {
         await db.query("UPDATE ndr.conversations SET state='stopped' WHERE id=$1", [c.id])
         return { conversation_id, ...silent }
@@ -98,63 +118,108 @@ export function start(input?: { key: string; awb: string }) {
         return { conversation_id, messages: rows.map((m) => ({ text: unseal(m.body) })) }
       }
       await event(db, c.id, 'ndr_received', { reason: r.reason_code, attempt: r.attempt_no })
-      if (snapshot.next_attempt || snapshot.status === 'RTO_CONFIRMED') {
+      if (
+        snapshot.next_attempt ||
+        snapshot.status === 'RTO_CONFIRMED' ||
+        snapshot.payment_mode === 'PREPAID_PENDING' ||
+        snapshot.timeline.some((t) => t.event === 'ADDRESS_UPDATED')
+      ) {
         await db.query("UPDATE ndr.conversations SET state='done' WHERE id=$1", [c.id])
         return {
           conversation_id,
-          ...(await reply(
-            db,
-            c.id,
-            'This shipment already has a delivery decision. No change was made.',
-          )),
+          ...(await reply(db, c.id, say(lang, 'existing'))),
         }
       }
-      const greeting =
-        r.reason_code === 'CUSTOMER_NOT_REACHABLE'
-          ? opening
-          : r.reason_code === 'FUTURE_DELIVERY_REQUESTED'
-            ? 'When would you like your parcel delivered?'
-            : 'This delivery needs help from the operations desk. No changes have been made.'
+      const greeting = reasons.includes(r.reason_code as Reason)
+        ? opener(r.reason_code as Reason, lang, !preferred)
+        : say(lang, 'redirect')
       return { conversation_id, ...(await reply(db, c.id, greeting)) }
     })
   })
 }
 
-function matches(s: Shipment, a: Action) {
-  const p = a.payload
-  return (
-    s.status === 'REATTEMPT_SCHEDULED' &&
-    s.next_attempt?.date === p.date &&
-    s.next_attempt.slot === p.slot &&
-    s.timeline.some((t) => t.event === 'REATTEMPT_SCHEDULED' && t.detail?.includes(p.note))
-  )
+function unpack(c: Case): Draft | undefined {
+  if (c.proposal?.sealed) return JSON.parse(unseal(c.proposal.sealed))
+  // Unfinished Phase 1 proposals contain only a date and slot.
+  if (c.proposal)
+    return c.state === 'confirm'
+      ? { kind: 'reattempt', data: c.proposal as Proposal }
+      : { kind: 'partial', data: c.proposal }
 }
-
+function readAction(a: Action): Choice {
+  if (a.kind === 'opt-out') throw new Failure(500, 'unexpected_action')
+  const data = a.payload.sealed ? JSON.parse(unseal(a.payload.sealed)) : a.payload
+  return { kind: a.kind, data } as Choice
+}
+function matches(s: Shipment, a: Action) {
+  if (a.kind === 'opt-out') return s.opted_out
+  const choice = readAction(a)
+  const has = (event: string) => s.timeline.some((t) => t.event === event)
+  switch (choice.kind) {
+    case 'address':
+      return (
+        has('ADDRESS_UPDATED') &&
+        (['line1', 'landmark', 'city', 'pincode'] as const).every(
+          (k) => String(s.address?.[k]) === choice.data[k],
+        )
+      )
+    case 'payment-mode':
+      return (
+        has('PAYMENT_LINK_SENT') && ['PREPAID_PENDING', 'PREPAID'].includes(s.payment_mode ?? '')
+      )
+    case 'rto':
+      return s.status === 'RTO_CONFIRMED' && has('RTO_CONFIRMED')
+    case 'reattempt':
+      return (
+        s.status === 'REATTEMPT_SCHEDULED' &&
+        s.next_attempt?.date === choice.data.date &&
+        s.next_attempt.slot === choice.data.slot &&
+        s.timeline.some(
+          (t) => t.event === 'REATTEMPT_SCHEDULED' && t.detail?.includes(a.payload.note),
+        )
+      )
+  }
+}
 async function settle(db: DB, c: Case, a: Action, status: 'verified' | 'review' | 'rejected') {
   return transaction(db, async () => {
     await db.query('UPDATE ndr.actions SET state=$2,updated_at=now() WHERE id=$1', [a.id, status])
+    await event(db, c.id, status, { action: a.id, kind: a.kind })
+    if (a.kind === 'opt-out' || c.state === 'stopped') return silent
     const state = { verified: 'done', review: 'review', rejected: 'open' }[status]
     await db.query('UPDATE ndr.conversations SET state=$2,proposal=NULL WHERE id=$1', [c.id, state])
-    await event(db, c.id, status, { action: a.id })
-    if (status === 'review')
-      await db.query(`INSERT INTO ndr.jobs VALUES($1,'ops_review',now()) ON CONFLICT DO NOTHING`, [
-        c.id,
-      ])
-    const receipt =
-      status === 'verified'
-        ? `Confirmed! Your delivery is scheduled for ${label(a.payload.date)}, ${a.payload.slot} (IST).`
-        : status === 'review'
-          ? 'We’re checking the booking with the delivery team. Please don’t book again.'
-          : 'That slot could not be booked. Please choose a new date and time.'
-    return reply(db, c.id, receipt)
+    if (status === 'review') await desk(db, c.id)
+    return reply(
+      db,
+      c.id,
+      status === 'verified' ? summary(c.locale, readAction(a), true) : say(c.locale, status),
+    )
   })
 }
+async function desk(db: DB, id: string) {
+  await db.query("INSERT INTO ndr.jobs VALUES($1,'ops_review',now()) ON CONFLICT DO NOTHING", [id])
+}
+async function suppressed(db: DB, c: Case) {
+  return (
+    await db.query('SELECT 1 FROM ndr.opt_outs WHERE tenant=$1 AND (awb=$2 OR contact_ref=$3)', [
+      c.tenant,
+      c.awb,
+      c.contact_ref,
+    ])
+  ).rowCount
+}
 
-// Always check for the durable reference first, including after a process restart.
+// A read always precedes a retry. An accepted POST with a lost response can
+// therefore finish without issuing a second mutation, even after a restart.
 async function execute(db: DB, c: Case, a: Action, send: typeof fetch) {
   const tms = new Tms(db, unseal(c.credential), send, (status) =>
     event(db, c.id, 'read_retry', { status }),
   )
+  const opting = a.kind === 'opt-out'
+  if (!opting && (await suppressed(db, c))) {
+    await db.query("UPDATE ndr.actions SET state='review' WHERE id=$1", [a.id])
+    await desk(db, c.id)
+    return silent
+  }
   for (let attempt = 0; attempt <= 3; attempt++) {
     let current: Shipment
     try {
@@ -162,37 +227,111 @@ async function execute(db: DB, c: Case, a: Action, send: typeof fetch) {
     } catch {
       break
     }
+    if (!opting && current.opted_out) {
+      c.state = 'stopped'
+      await db.query("UPDATE ndr.conversations SET state='stopped',proposal=NULL WHERE id=$1", [
+        c.id,
+      ])
+      return settle(db, c, a, 'review')
+    }
     if (matches(current, a)) return settle(db, c, a, 'verified')
     if (
-      current.opted_out ||
-      current.next_attempt ||
-      current.status === 'RTO_CONFIRMED' ||
-      attempt === 3
+      attempt === 3 ||
+      (!opting &&
+        (current.next_attempt ||
+          current.status === 'RTO_CONFIRMED' ||
+          current.payment_mode === 'PREPAID_PENDING' ||
+          current.timeline.some((t) => t.event === 'ADDRESS_UPDATED')))
     )
       break
-    if (!allowed(a.payload.date)) return settle(db, c, a, attempt ? 'review' : 'rejected')
-    await event(db, c.id, 'write_attempt', { action: a.id, attempt: attempt + 1 })
+    if (a.kind === 'reattempt' && !allowed(a.payload.date))
+      return settle(db, c, a, attempt ? 'review' : 'rejected')
+    await event(db, c.id, 'write_attempt', { action: a.id, kind: a.kind, attempt: attempt + 1 })
     try {
-      await tms.write(c.awb, a.payload, a.id)
+      if (a.kind === 'reattempt')
+        await tms.write(c.awb, a.payload as Proposal & { note: string }, a.id)
+      else await tms.change(c.awb, a.kind, opting ? {} : readAction(a).data, a.id)
     } catch (e) {
       if (!(e instanceof Failure)) throw e
       await event(db, c.id, 'write_error', { status: e.status })
-      if ([400, 422].includes(e.status)) return settle(db, c, a, 'rejected')
+      if (!opting && [400, 422].includes(e.status)) return settle(db, c, a, 'rejected')
       if ([401, 403, 404, 409].includes(e.status)) break
     }
     await new Promise((resolve) => setTimeout(resolve, 200 * 2 ** attempt + Math.random() * 120))
   }
+  if (opting) {
+    // Local suppression stays in force throughout an upstream outage.
+    await db.query(
+      "UPDATE ndr.actions SET retry_at=now()+interval '2 minutes',updated_at=now() WHERE id=$1",
+      [a.id],
+    )
+    await event(db, c.id, 'opt_out_pending')
+    await desk(db, c.id)
+    return silent
+  }
   return settle(db, c, a, 'review')
 }
-
+async function enqueue(
+  db: DB,
+  c: Case,
+  choice: Choice | { kind: 'opt-out'; data: Record<string, never> },
+): Promise<Action> {
+  const id = randomUUID()
+  const payload: Record<string, string> =
+    choice.kind === 'reattempt'
+      ? { ...choice.data, note: 'Rescue ' + id }
+      : choice.kind === 'address'
+        ? { sealed: seal(JSON.stringify(choice.data)) }
+        : { ...choice.data }
+  await db.query(
+    'INSERT INTO ndr.actions(id,conversation,version,kind,payload) VALUES($1,$2,$3,$4,$5)',
+    [id, c.id, c.version, choice.kind, payload],
+  )
+  await event(db, c.id, 'confirmed', { version: c.version, action: id, kind: choice.kind })
+  return { id, conversation: c.id, kind: choice.kind, payload }
+}
+async function optOut(db: DB, c: Case, text: string, send: typeof fetch) {
+  const result = await transaction(db, async () => {
+    await message(db, c.id, 'customer', text)
+    await db.query(
+      'INSERT INTO ndr.opt_outs(tenant,awb,contact_ref) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+      [c.tenant, c.awb, c.contact_ref],
+    )
+    await db.query(
+      `UPDATE ndr.conversations SET state='stopped',proposal=NULL,version=version+1,locale=$3
+     WHERE tenant=$1 AND (id=$2 OR contact_ref=$4)`,
+      [c.tenant, c.id, c.locale, c.contact_ref],
+    )
+    await db.query(
+      `DELETE FROM ndr.jobs j USING ndr.conversations c WHERE j.conversation=c.id AND c.tenant=$1 AND (c.id=$2 OR c.contact_ref=$3) AND j.kind<>'ops_review'`,
+      [c.tenant, c.id, c.contact_ref],
+    )
+    await event(db, c.id, 'suppressed')
+    c.version++
+    const action = await enqueue(db, c, { kind: 'opt-out', data: {} })
+    const acknowledgment = await reply(db, c.id, say(c.locale, 'stop'))
+    return { action, acknowledgment }
+  })
+  await execute(db, c, result.action, send)
+  return result.acknowledgment
+}
+async function serialized<T>(db: DB, id: string, fn: (c: Case) => Promise<T>) {
+  const c = await load(db, id)
+  return locked(db, c.contact_ref ?? id, async () => fn(await load(db, id)))
+}
 export function turn(id: string, text: string, send: typeof fetch = fetch, mode?: 'demo' | 'eval') {
   return withClient((db) =>
-    locked(db, id, async () => {
-      const c = await load(db, id)
+    serialized(db, id, async (c) => {
       if (mode === 'demo' && !c.demo) throw new Failure(404, 'conversation_not_found')
-      if (c.state === 'stopped') return silent
+      if (c.state === 'stopped' || (await suppressed(db, c))) return silent
+      if (stop(text)) {
+        if (/[\u0900-\u097f]/.test(text)) c.locale = 'hi'
+        else if (/[\u0b80-\u0bff]/.test(text)) c.locale = 'ta'
+        else if (/karo|bhejna|mat/i.test(text)) c.locale = 'hinglish'
+        return optOut(db, c, text, send)
+      }
       if (c.state === 'writing') return resume(db, c, send)
-      if ((c.state === 'done' || c.state === 'review') && !/^stop\b/i.test(text)) {
+      if (c.state === 'done' || c.state === 'review') {
         const {
           rows: [last],
         } = await db.query(
@@ -201,41 +340,47 @@ export function turn(id: string, text: string, send: typeof fetch = fetch, mode?
         )
         return { messages: last ? [{ text: unseal(last.body) }] : [] }
       }
+      c.locale = language(text, c.locale)
+      const tms = new Tms(db, unseal(c.credential), send)
+      const next = await decide(
+        {
+          lang: c.locale,
+          city: c.city_cipher ? unseal(c.city_cipher) : undefined,
+          reason: c.reason,
+          draft: unpack(c),
+          ready: c.state === 'confirm',
+        },
+        text,
+        (pin) => tms.serviceable(pin),
+      )
       const result = await transaction(db, async () => {
         await message(db, id, 'customer', text)
-        if (/^stop\b/i.test(text)) {
-          await db.query(
-            'INSERT INTO ndr.opt_outs(tenant,awb) VALUES($1,$2) ON CONFLICT DO NOTHING',
-            [c.tenant, c.awb],
-          )
-          await db.query("UPDATE ndr.conversations SET state='stopped' WHERE id=$1", [id])
-          await event(db, id, 'suppressed')
-          return reply(db, id, 'You have opted out of delivery messages.')
-        }
-        if (!['CUSTOMER_NOT_REACHABLE', 'FUTURE_DELIVERY_REQUESTED'].includes(c.reason))
-          return reply(db, id, 'Please contact the delivery desk for this issue.')
-        if (c.state === 'confirm' && c.proposal && confirm(text)) {
-          const action: Action = {
-            id: randomUUID(),
-            conversation: id,
-            payload: { ...c.proposal, note: '' },
-          }
-          action.payload.note = 'Rescue ' + action.id
-          await db.query(
-            'INSERT INTO ndr.actions(id,conversation,version,payload) VALUES($1,$2,$3,$4)',
-            [action.id, id, c.version, action.payload],
-          )
+        await db.query('UPDATE ndr.conversations SET locale=$1 WHERE id=$2', [c.locale, id])
+        if (next.write) {
+          const a = await enqueue(db, c, next.write)
           await db.query("UPDATE ndr.conversations SET state='writing' WHERE id=$1", [id])
-          await event(db, id, 'confirmed', { version: c.version, action: action.id })
-          return action
+          return a
         }
-        const next = propose(text, c.proposal ?? {})
+        const state =
+          next.terminal === 'abuse'
+            ? 'done'
+            : next.terminal === 'support'
+              ? 'review'
+              : next.tag === 'proposal'
+                ? 'confirm'
+                : 'open'
+        if (next.terminal === 'support') await desk(db, id)
+        const proposal = next.draft ? { sealed: seal(JSON.stringify(next.draft)) } : null
         await db.query(
           'UPDATE ndr.conversations SET proposal=$1,version=version+1,state=$2 WHERE id=$3',
-          [next.proposal, next.ready ? 'confirm' : 'open', id],
+          [proposal, state, id],
         )
-        await event(db, id, next.ready ? 'proposed' : 'clarification', next.proposal)
-        return reply(db, id, next.reply)
+        await event(db, id, next.tag, {
+          kind: next.draft?.kind,
+          locale: c.locale,
+          version: c.version + 1,
+        })
+        return reply(db, id, next.text)
       })
       return 'payload' in result ? execute(db, c, result, send) : result
     }),
@@ -244,19 +389,26 @@ export function turn(id: string, text: string, send: typeof fetch = fetch, mode?
 async function resume(db: DB, c: Case, send: typeof fetch) {
   const {
     rows: [action],
-  } = await db.query("SELECT * FROM ndr.actions WHERE conversation=$1 AND state='pending'", [c.id])
+  } = await db.query(
+    "SELECT * FROM ndr.actions WHERE conversation=$1 AND state='pending' AND retry_at<=now() ORDER BY (kind='opt-out') DESC LIMIT 1",
+    [c.id],
+  )
   return action ? execute(db, c, action, send) : silent
 }
 export async function recover(only?: string) {
   return withClient(async (db) => {
     const { rows } = await db.query(
-      "SELECT conversation FROM ndr.actions WHERE state='pending' AND ($1::uuid IS NULL OR conversation=$1) ORDER BY updated_at LIMIT 10",
+      "SELECT conversation FROM ndr.actions WHERE state='pending' AND retry_at<=now() AND ($1::uuid IS NULL OR conversation=$1) ORDER BY updated_at LIMIT 10",
       [only ?? null],
     )
-    for (const { conversation: id } of rows) {
-      await locked(db, id, async () => {
-        await resume(db, await load(db, id), fetch)
-      })
-    }
+    for (const { conversation: id } of rows) await serialized(db, id, (c) => resume(db, c, fetch))
+  })
+}
+export function demoState(id: string) {
+  return withClient(async (db) => {
+    const c = await load(db, id)
+    if (!c.demo) throw new Failure(404, 'conversation_not_found')
+    const draft = unpack(c)
+    return { locale: c.locale, state: c.state, kind: draft?.kind ?? null }
   })
 }

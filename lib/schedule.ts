@@ -15,14 +15,37 @@ export function label(date: string) {
     timeZone: 'UTC',
   })
 }
-export const opening =
-  'We missed you on our last delivery attempt. Which day and time would work for another try?'
-export const confirm = (s: string) =>
-  /^(?:yes(?: please| correct| that’s right)?|confirm(?: delivery)?|ok(?:ay)?|haan(?: sahi hai)?|yep|sure|correct|book it)[.! ,]*$/i.test(
-    s.replace(/,/g, ''),
+export function normalizeTime(text: string) {
+  return text
+    .toLowerCase()
+    .replace(/நாளை\s*மறுநாள்|மறுநாள்|परसों|परसो|\bparson\b/g, ' day after tomorrow ')
+    .replace(/आज|இன்று/g, ' today ')
+    .replace(/कल|நாளை|\btmrw?\b/g, ' tomorrow ')
+    .replace(/सुबह|காலை|\bsavere\b/g, ' morning ')
+    .replace(/दोपहर|மதியம்|பிற்பகல்|\bdopehar\b/g, ' afternoon ')
+    .replace(/शाम|மாலை|\bsham\b/g, ' evening ')
+    .replace(/रविवार|ஞாயிறு|ஞாயிற்றுக்கிழமை/g, ' sunday ')
+    .replace(/सोमवार|திங்கள்/g, ' monday ')
+    .replace(/मंगलवार|செவ்வாய்/g, ' tuesday ')
+    .replace(/बुधवार|புதன்/g, ' wednesday ')
+    .replace(/गुरुवार|வியாழன்/g, ' thursday ')
+    .replace(/शुक्रवार|வெள்ளி/g, ' friday ')
+    .replace(/शनिवार|சனி/g, ' saturday ')
+}
+export function mentionsTime(text: string) {
+  return /\b(today|tomorrow|kal|aaj|parso|morning|afternoon|evening|subah|dopahar|shaam|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{4}-\d{2}-\d{2})\b/.test(
+    normalizeTime(text),
   )
+}
 export function propose(text: string, previous: Partial<Proposal> = {}, now = Date.now()) {
-  const value = text.toLowerCase()
+  const value = normalizeTime(text)
+  if (
+    /\b(next week|yesterday|next month|next sunday)\b/.test(value) ||
+    (value.match(
+      /\b(today|tomorrow|kal|aaj|parso|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{4}-\d{2}-\d{2})\b/g,
+    )?.length ?? 0) > 1
+  )
+    return { proposal: {}, reply: 'Please choose a date within the next three days.' }
   const explicit = value.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0]
   let date =
     explicit ??

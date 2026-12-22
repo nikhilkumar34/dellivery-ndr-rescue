@@ -15,44 +15,73 @@ import {
   Sunrise,
   Truck,
 } from 'lucide-react'
-import { label } from '../lib/schedule'
-
+import {
+  languages,
+  names,
+  reasons,
+  say,
+  opener,
+  type Language,
+  type Reason,
+  type Phrase,
+} from '../lib/copy'
 type Line = { text: string; mine?: boolean }
-type Props = { dates: string[]; today: string; opening: string }
+type Props = { dates: string[]; today: string }
+const titles = [
+  'We missed you',
+  'Later delivery',
+  'Address issue',
+  'Cash unavailable',
+  'Order refused',
+]
 const periods = [
-  ['Morning', Sunrise],
-  ['Afternoon', Sun],
-  ['Evening', Moon],
+  ['morning', Sunrise],
+  ['afternoon', Sun],
+  ['evening', Moon],
 ] as const
-
-export default function Chat({ dates, today, opening }: Props) {
+export default function Chat({ dates, today }: Props) {
+  const [reason, setReason] = useState<Reason>(reasons[0])
+  const [lang, setLang] = useState<Language>('en')
+  const [state, setState] = useState('open')
+  const [kind, setKind] = useState('')
   const [date, setDate] = useState(dates.find((d) => d !== today) ?? dates[0])
-  const [slot, setSlot] = useState('Morning')
+  const [slot, setSlot] = useState<(typeof periods)[number][0]>('morning')
   const [input, setInput] = useState('')
-  const [lines, setLines] = useState<Line[]>([{ text: opening }])
+  const [lines, setLines] = useState<Line[]>([])
   const [id, setId] = useState('')
   const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState('')
   const [retry, setRetry] = useState('')
-  const [picking, setPicking] = useState(true)
+  const [changing, setChanging] = useState(false)
   const history = useRef<HTMLDivElement>(null)
-  const last = lines.at(-1)?.text ?? ''
-  const done = last.startsWith('Confirmed!')
-  const review = last.startsWith('We’re checking')
-  const stopped = last.startsWith('You have opted')
-  const closed = done || stopped || review
-  const confirming = last.startsWith('Please confirm')
+  const t = (key: Phrase) => say(lang, key)
+  const done = state === 'done'
+  const closed = done || state === 'stopped' || state === 'review'
+  const confirming = state === 'confirm'
+  const schedule =
+    kind === 'partial' || kind === 'reattempt' || (!kind && reasons.indexOf(reason) < 2)
+  const historyLines: Line[] = lines.length ? lines : [{ text: opener(reason, lang) }]
+  const calendar = lang === 'hi' ? 'hi-IN' : lang === 'ta' ? 'ta-IN' : 'en-IN'
+  const interactive = !busy && !closed && !retry
   useEffect(() => {
     const el = history.current
-    if (el && lines.length > 1) el.scrollTop = el.scrollHeight
-  }, [lines, busy, picking, err])
-
+    if (el) el.scrollTop = lines.length ? el.scrollHeight : 0
+  }, [lines, busy, changing, retry])
+  function reset(next: Reason) {
+    setReason(next)
+    setLines([])
+    setState('open')
+    setId('')
+    setKind('')
+    setChanging(false)
+    setRetry('')
+    setInput('')
+  }
   async function send(text: string) {
     if (!text.trim() || busy || closed) return
     setBusy(true)
-    setErr('')
+    setRetry('')
     setInput('')
-    setPicking(false)
+    setChanging(false)
     const post = async (path: string, body: object) => {
       const res = await fetch('/api/chat' + path, {
         method: 'POST',
@@ -65,21 +94,26 @@ export default function Chat({ dates, today, opening }: Props) {
     try {
       let current = id
       if (!current) {
-        const data = await post('', {})
+        const data = await post('', { reason, language: lang })
         current = data.conversation_id
         setId(current)
+        setLines(data.messages)
+        if (!data.messages.length || data.ui.state !== 'open') {
+          setState(data.ui.state)
+          return
+        }
       }
-      const { messages } = await post('/' + current, { text })
+      const { messages, ui } = await post('/' + current, { text })
+      setState(ui.state)
+      setLang(ui.locale)
+      setKind(ui.kind ?? '')
       setLines((prev) => [...prev, { text, mine: true }, ...messages])
-      setPicking(messages.length > 0 && !messages[0].text.startsWith('Please confirm'))
     } catch {
-      setErr('We couldn’t verify that message. Retry to check the same request.')
       setRetry(text)
     } finally {
       setBusy(false)
     }
   }
-
   return (
     <main>
       <nav>
@@ -89,8 +123,42 @@ export default function Chat({ dates, today, opening }: Props) {
             dellivery<span>.</span>
           </div>
           <div className="sandbox">
-            <span />
-            Sandbox demo
+            <strong>
+              <span />
+              Sandbox demo
+            </strong>
+            <select
+              aria-label="Demo scenario"
+              title="Select a new demo shipment"
+              disabled={busy}
+              value={reason}
+              onChange={(e) => reset(e.target.value as Reason)}
+            >
+              {reasons.map((r, i) => (
+                <option key={r} value={r}>
+                  {titles[i]}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Chat language"
+              disabled={busy || !!retry}
+              value={lang}
+              onChange={(e) => {
+                const next = e.target.value as Language
+                if (id && !closed) void send(names[languages.indexOf(next)])
+                else {
+                  if (closed) reset(reason)
+                  setLang(next)
+                }
+              }}
+            >
+              {languages.map((l, i) => (
+                <option key={l} value={l}>
+                  {names[i]}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
       </nav>
@@ -101,21 +169,21 @@ export default function Chat({ dates, today, opening }: Props) {
             <div className="eyebrow">Shipment status</div>
             <h1>
               {done
-                ? 'Delivery rescheduled'
-                : review
+                ? 'Chat complete'
+                : state === 'review'
                   ? 'Under review'
-                  : stopped
+                  : state === 'stopped'
                     ? 'Messages paused'
-                    : 'We missed you'}
+                    : titles[reasons.indexOf(reason)]}
             </h1>
             <p>
               {done
-                ? 'Your new delivery time is confirmed.'
-                : review
-                  ? 'The delivery desk will check this booking.'
-                  : stopped
+                ? 'Check the final reply for the outcome of this conversation.'
+                : state === 'review'
+                  ? 'The delivery desk will check this case.'
+                  : state === 'stopped'
                     ? 'You’ve opted out of chat updates.'
-                    : 'We couldn’t reach you on our last delivery attempt. Pick another time that works for you.'}
+                    : opener(reason, 'en')}
             </p>
             <ol>
               <li className="completed">
@@ -129,7 +197,11 @@ export default function Chat({ dates, today, opening }: Props) {
               </li>
               <li className={done ? 'completed' : ''}>
                 <i>{done ? <Check /> : <Clock3 />}</i>
-                {done ? 'New time confirmed' : 'Redelivery'}
+                {closed
+                  ? 'Chat closed'
+                  : confirming
+                    ? 'Awaiting confirmation'
+                    : 'Customer response'}
               </li>
             </ol>
           </div>
@@ -150,38 +222,62 @@ export default function Chat({ dates, today, opening }: Props) {
               className="reset"
               title="Start a fresh demo shipment"
               disabled={busy}
-              onClick={() => location.reload()}
+              onClick={() => reset(reason)}
             >
               <RotateCcw size={16} />
               New chat
             </button>
           </header>
-          <div className="history" ref={history} aria-live="polite">
-            <div className="day">Today</div>
-            {lines.map((l, i) => (
+          <div
+            className="history"
+            ref={history}
+            aria-live="polite"
+            lang={lang === 'hinglish' ? 'hi-Latn' : lang}
+          >
+            <div className="day">{t('today')}</div>
+            {historyLines.map((l, i) => (
               <div key={i} className={l.mine ? 'bubble mine' : 'bubble'}>
                 {l.text}
                 {l.mine && <CheckCheck size={15} />}
               </div>
             ))}
-            {busy && (
-              <div className="bubble loader">
-                {confirming ? 'Checking your booking…' : 'Checking your request…'}
-              </div>
-            )}
-            {err && (
+            {busy && <div className="bubble loader">{t('sending')}</div>}
+            {retry && (
               <div className="bubble error">
-                {err} <button onClick={() => send(retry)}>Retry</button>
+                We couldn’t verify that message. <button onClick={() => send(retry)}>Retry</button>
               </div>
             )}
-            {!busy && !closed && !err && picking && (
+            {interactive && (!confirming || changing) && !schedule && (
+              <div className="quick">
+                {reason === 'ADDRESS_ISSUE' || kind === 'collect' ? (
+                  <button onClick={() => send(t('addressExample'))}>{t('sample')}</button>
+                ) : (
+                  <>
+                    <button onClick={() => send(t('reschedule'))}>{t('reschedule')}</button>
+                    {reason === 'COD_NOT_READY' ? (
+                      <button onClick={() => send(t('online'))}>{t('online')}</button>
+                    ) : (
+                      <button onClick={() => send(t('returnOrder'))}>{t('returnOrder')}</button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+            {interactive && (!confirming || changing) && schedule && (
               <div className="picker">
-                <h3>Choose a day</h3>
+                <h3>{t('chooseDay')}</h3>
                 <div className="choices">
                   {dates.map((d) => (
                     <button key={d} aria-pressed={date === d} onClick={() => setDate(d)}>
-                      <span>{d === today ? 'Today' : label(d).slice(0, 3)}</span>
-                      {new Date(d).toLocaleDateString('en-IN', {
+                      <span>
+                        {d === today
+                          ? t('today')
+                          : new Date(d).toLocaleDateString(calendar, {
+                              weekday: 'short',
+                              timeZone: 'UTC',
+                            })}
+                      </span>
+                      {new Date(d).toLocaleDateString(calendar, {
                         day: 'numeric',
                         month: 'short',
                         timeZone: 'UTC',
@@ -190,45 +286,35 @@ export default function Chat({ dates, today, opening }: Props) {
                   ))}
                 </div>
                 <h3>
-                  Choose a time <small>IST</small>
+                  {t('chooseSlot')} <small>IST</small>
                 </h3>
                 <div className="choices times">
                   {periods.map(([name, Icon]) => (
                     <button key={name} aria-pressed={slot === name} onClick={() => setSlot(name)}>
                       <Icon size={19} />
-                      {name}
+                      {t(name)}
                     </button>
                   ))}
                 </div>
-                <button
-                  className="primary"
-                    onClick={() => send(label(date) + ' ' + slot.toLowerCase())}
-                >
-                  Review delivery time <ArrowRight size={17} />
+                <button className="primary" onClick={() => send(date + ' ' + t(slot))}>
+                  {t('reviewTime')} <ArrowRight size={17} />
                 </button>
               </div>
             )}
-            {!busy && !err && confirming && !picking && (
+            {interactive && confirming && !changing && (
               <div className="actions">
-                <button className="primary" onClick={() => send('Confirm delivery')}>
-                  Confirm delivery
+                <button className="primary" onClick={() => send(t('yes'))}>
+                  {t('yes')}
                 </button>
-                <button onClick={() => setPicking(true)}>Change time</button>
+                <button onClick={() => send(t('no'))}>{t('no')}</button>
+                {schedule && <button onClick={() => setChanging(true)}>{t('change')}</button>}
               </div>
             )}
           </div>
           {closed ? (
             <footer>
-              {done ? (
-                <>
-                  <CheckCheck />
-                  Booking verified
-                </>
-              ) : review ? (
-                'Pending verification'
-              ) : (
-                'Chat closed'
-              )}
+              <CheckCheck />
+              {state === 'review' ? 'Pending verification' : t('done')}
             </footer>
           ) : (
             <form
@@ -239,13 +325,13 @@ export default function Chat({ dates, today, opening }: Props) {
             >
               <input
                 aria-label="Message"
-                placeholder="Type a message…"
+                placeholder={t('placeholder')}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 maxLength={1000}
-                disabled={busy || !!err}
+                disabled={busy || !!retry}
               />
-              <button disabled={!input.trim() || busy || !!err} aria-label="Send message">
+              <button disabled={!input.trim() || busy || !!retry} aria-label="Send message">
                 <Send size={19} />
               </button>
             </form>
