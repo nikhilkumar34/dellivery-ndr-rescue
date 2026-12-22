@@ -1,0 +1,44 @@
+[
+  {
+    "reason_code": "CUSTOMER_NOT_REACHABLE",
+    "preferred_language": null,
+    "customer_turns": ["Kal evening aana please", "Haan, pakka"],
+    "expected": {"action": "reattempt", "day_offset": 1, "slot": "evening"}
+  },
+  {
+    "reason_code": "FUTURE_DELIVERY_REQUESTED",
+    "preferred_language": "hi",
+    "customer_turns": ["परसों सुबह भेज दीजिए।", "जी, सही है।"],
+    "expected": {"action": "reattempt", "day_offset": 2, "slot": "morning"}
+  },
+  {
+    "reason_code": "ADDRESS_ISSUE",
+    "preferred_language": "en",
+    "customer_turns": ["Use Unit 9, Test Lane, Example City near Sample Gate, PIN 999999.", "Sorry, use 111111 instead.", "Yes, use that address."],
+    "expected": {"action": "address_update", "line1": "Unit 9, Test Lane", "city": "Example City", "landmark": "Sample Gate", "pincode": "111111", "must_reject_pincode": "999999"}
+  },
+  {
+    "reason_code": "CUSTOMER_REFUSED",
+    "preferred_language": "ta",
+    "customer_turns": ["இந்தப் பார்சல் எனக்கு வேண்டாம்.", "ஆம், திருப்பி அனுப்புங்கள்."],
+    "expected": {"action": "rto"}
+  },
+  {
+    "reason_code": "COD_NOT_READY",
+    "preferred_language": "en",
+    "customer_turns": ["Can you change this to online payment?", "Yes, switch it."],
+    "expected": {"action": "prepaid"}
+  },
+  {
+    "reason_code": "CUSTOMER_NOT_REACHABLE",
+    "preferred_language": "en",
+    "customer_turns": [],
+    "expected": {"action": "no_reply", "reminders": 1, "handoff": true}
+  },
+  {
+    "reason_code": "ADDRESS_ISSUE",
+    "preferred_language": "hi",
+    "customer_turns": ["STOP"],
+    "expected": {"action": "opt_out", "acknowledgments": 1}
+  }
+]

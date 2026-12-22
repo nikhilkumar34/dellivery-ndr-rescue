@@ -1,0 +1,16 @@
+{
+  "name": "dellivery-ndr-rescue",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "db:migrate": "node --env-file-if-exists=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js up",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "node-pg-migrate": "9.0.1",
+    "pg": "8.23.1"
+  }
+}

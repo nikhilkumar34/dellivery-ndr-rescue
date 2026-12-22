@@ -1,0 +1,51 @@
+# Local pilot pack and internal notes
+/pilot-private/
+client_brief.md
+kickoff_transcript.md
+EXECUTION_PLAN.md
+*.jsonl
+*.ndjson
+*.csv
+*.zip
+/data/
+/private/
+
+# Credentials
+.env*
+!.env.example
+*.pem
+*.key
+*.pfx
+.npmrc
+
+# Local databases and exports
+*.sqlite*
+*.db
+*.db-*
+*.dump
+*.backup
+/pgdata/
+/backups/
+
+# Logs and test artifacts may contain private inputs
+*.log
+*.har
+logs/
+traces/
+artifacts/
+test-results/
+playwright-report/
+coverage/
+/tmp/
+
+# Build and machine state
+node_modules/
+.next/
+out/
+dist/
+*.tsbuildinfo
+.vercel/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
