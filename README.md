@@ -1,22 +1,23 @@
 # Dellivery NDR Rescue
 
-This pilot will help a customer correct a failed cash-on-delivery shipment through a WhatsApp-style web chat. The operations desk will see each conversation and can take over before a shipment goes back to the brand.
+Reschedule a failed cash-on-delivery shipment in a WhatsApp-style web chat. Choose a date and slot, review the proposed change and confirm. The server checks the sandbox shipment timeline before showing a booking receipt.
 
-**Phase 0 · Discovery and setup.** This checkout contains the pilot decisions, acceptance criteria, synthetic test cases and a PostgreSQL migration. The application, worker and live endpoints are planned for subsequent phases.
+**Phase 1 · Scheduling.** The web demo creates a synthetic missed delivery on first interaction. Free text supports simple scheduling requests in English and some Roman Hindi terms. The same service handles the two evaluation hooks. Address correction, payments, returns, the multilingual agent, complete TMS opt-out and the desk console remain future work.
 
 - [Discovery note](docs/discovery.md) covers the current workflow, scope, success measures and open decisions.
 - [Acceptance matrix](docs/test-matrix.md) maps the rubric to test cases, expected outcomes and live evidence.
+- [Phase 1 verification](docs/phase-1.md) explains the failure tests, recovery model and deployment limits.
 
 ## Run the setup checks
 
-Use Node.js 24 or later, npm and Git in a cloned checkout. These tests need no network credentials or pilot data.
+Use Node.js 24, npm and Git in a cloned checkout. The tests use a fake TMS and need no sandbox credentials or pilot files.
 
 ```sh
 npm ci
 npm test
 ```
 
-The checks cover the synthetic scenario set and Git exclusions. They do not test the planned chat agent.
+Without an exported `DATABASE_URL`, database tests are skipped. GitHub Actions provisions PostgreSQL and runs the full suite on each push and pull request.
 
 ## Initialize a development database
 
@@ -27,17 +28,39 @@ createdb ndr_rescue_dev
 Copy-Item -LiteralPath .env.example -Destination .env
 ```
 
-Set `DATABASE_URL` in the new `.env` to match your database role and host. Skip the copy if you already have a local `.env`. A process-level `DATABASE_URL` takes precedence. Leave the TMS key blank and evaluation routes disabled for these checks.
+Set `DATABASE_URL` in the new `.env` to match your database role and host. Skip the copy if you already have a local `.env`. A process-level `DATABASE_URL` takes precedence. Set `APP_SECRET` to a private random value of at least 32 characters. Keep it stable across processes and restarts. It protects stored credentials and messages and scopes tenant IDs. A new value cannot read existing records.
 
 ```sh
 npm run db:migrate
 npm run db:migrate
 ```
 
-The first run creates the `ndr` schema and records the migration in `public.pgmigrations`. The second should report no pending migrations. Application tables come next.
+The first run creates the `ndr` schema, tables and indexes. The second should report no pending migrations.
 
-## First integration milestone
+## Run the application
 
-The proposed Next.js web app and polling worker will share PostgreSQL state and one conversation service. The service will validate customer changes, save a confirmed action before sending it, and check the TMS timeline when a response is lost. The first live test must show one booking after duplicate confirmation and a lost response.
+```sh
+node --env-file=.env --import tsx --test tests/*.test.mjs
+npm run typecheck
+npm run build
+npm start
+```
+
+Use a disposable database for tests. For development, run `npm run dev` instead of building and starting. Open [the chat](http://localhost:3000) and check [database health](http://localhost:3000/api/health). A new chat creates a new sandbox shipment. Never enter real customer information.
+
+The demo provisions one dedicated sandbox tenant on demand when `TMS_API_KEY` is empty. For a development key use the [TMS sandbox](https://d2fx6o52qv8n2b.cloudfront.net/) and store its response only in your local environment. Run `npm run scan` to ingest the development tenant’s open reports. Repeating the scan reconciles changes and deduplicates by tenant and NDR. Continuous outreach belongs to Phase 3.
+
+Set `RECOVER_IN_WEB=true` to run recovery every 15 seconds while the server is active. For a standalone process set it to false and start `npm run worker` with the same database and secret. The [Render Blueprint](render.yaml) uses the web process for recovery, runs migrations on startup and generates the deployment secret.
+
+## Evaluation API
+
+Set `ENABLE_EVAL=true` on the server to expose the following JSON routes. They return 404 when disabled. The first call reads only the supplied tenant's AWB. Treat the returned conversation ID as a private access token.
+
+| POST path | JSON input | Successful response |
+|---|---|---|
+| `/api/eval/conversations` | `{"awb":"…","tms_api_key":"…"}` | `{"conversation_id":"…","messages":[{"text":"…"}]}` |
+| `/api/eval/conversations/{id}/messages` | `{"text":"tomorrow evening"}` then `{"text":"yes"}` | `{"messages":[{"text":"…"}]}` per turn |
+
+Dates follow IST. Today through three days ahead are eligible, excluding Sundays. Choose morning, afternoon or evening. Send a new slot before confirming to replace the proposal.
 
 Keep the original pilot pack, environment files and raw traces outside version control. Use the fabricated records under [tests/fixtures](tests/fixtures) for public examples. Never paste customer details, secrets or unredacted API responses into issues or CI output.

@@ -2,20 +2,33 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes, createHash }
 import { Pool, type PoolClient } from 'pg'
 
 const shared = globalThis as typeof globalThis & { ndrPool?: Pool }
-export const pool = shared.ndrPool ??= new Pool({
-  connectionString: process.env.DATABASE_URL, max: 12, connectionTimeoutMillis: 8000,
-  idleTimeoutMillis: 10000, allowExitOnIdle: true
-})
-if (!pool.listenerCount('error')) pool.on('error', () => console.error('Database connection interrupted'))
+export const pool = (shared.ndrPool ??= new Pool({
+  connectionString: process.env.DATABASE_URL,
+  max: 12,
+  connectionTimeoutMillis: 8000,
+  idleTimeoutMillis: 10000,
+  allowExitOnIdle: true,
+}))
+if (!pool.listenerCount('error'))
+  pool.on('error', () => console.error('Database connection interrupted'))
 
 export type DB = PoolClient
 export class Failure extends Error {
-  constructor(readonly status: number, readonly code: string) { super(code) }
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(code)
+  }
 }
 export async function withClient<T>(run: (db: DB) => Promise<T>) {
   if (!process.env.DATABASE_URL) throw new Failure(503, 'database_unavailable')
   const db = await pool.connect()
-  try { return await run(db) } finally { db.release() }
+  try {
+    return await run(db)
+  } finally {
+    db.release()
+  }
 }
 export async function transaction<T>(db: DB, run: () => Promise<T>) {
   await db.query('BEGIN')
@@ -31,8 +44,11 @@ export async function transaction<T>(db: DB, run: () => Promise<T>) {
 // A session lock spans commits, so network calls never hold open a transaction.
 export async function locked<T>(db: DB, name: string, run: () => Promise<T>) {
   await db.query('SELECT pg_advisory_lock(hashtextextended($1,0))', [name])
-  try { return await run() }
-  finally { await db.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [name]) }
+  try {
+    return await run()
+  } finally {
+    await db.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [name])
+  }
 }
 function secret() {
   const s = process.env.APP_SECRET
@@ -50,7 +66,7 @@ export function seal(value: string) {
 }
 export function unseal(value: string) {
   const bytes = Buffer.from(value, 'base64')
-  const cipher = createDecipheriv('aes-256-gcm', secret(), bytes.subarray(0,12))
-  cipher.setAuthTag(bytes.subarray(12,28))
+  const cipher = createDecipheriv('aes-256-gcm', secret(), bytes.subarray(0, 12))
+  cipher.setAuthTag(bytes.subarray(12, 28))
   return Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString('utf8')
 }
