@@ -7,10 +7,28 @@
   },
   "scripts": {
     "db:migrate": "node --env-file-if-exists=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js up",
-    "test": "node --test"
+    "dev": "next dev",
+    "start": "next start",
+    "build": "next build --webpack",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test tests/*.test.mjs",
+    "scan": "node --env-file-if-exists=.env --import tsx scripts/scan.ts",
+    "worker": "node --env-file-if-exists=.env --import tsx scripts/worker.ts"
   },
   "dependencies": {
+    "lucide-react": "1.95.0",
+    "next": "16.5.3",
     "node-pg-migrate": "9.0.1",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tsx": "4.23.16"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.1.2"
   }
 }
