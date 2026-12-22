@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { type DB, Failure, locked, seal, transaction, unseal, withClient, tenantId } from './db'
+import { type DB, Failure, locked, seal, transaction, unseal, withClient } from './db'
 import { ingest, provisionDemo, Tms, type Proposal, type Report, type Shipment } from './tms'
 import { allowed } from './schedule'
 import { decide, summary, type Choice, type Draft } from './agent'
@@ -80,8 +80,7 @@ export function start(input?: { key: string; awb: string }, demo?: Demo) {
       ? await tms.find(input.awb)
       : await tms.demo(demo?.reason, demo?.language)
     const snapshot = await tms.shipment(r.awb)
-    const phone = r.customer?.phone?.replace(/\D/g, '').slice(-10)
-    const ref = phone ? tenantId('contact:' + tms.tenant + ':' + phone) : null
+    const ref = tms.contactRef(r)
     const city = r.address?.city || snapshot.address?.city
     const preferred = demo?.language ?? r.customer?.preferred_language
     const lang = locale(preferred)

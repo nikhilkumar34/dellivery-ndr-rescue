@@ -24,7 +24,7 @@ for (const sample of cases) {
       break
     }
     c.lang = language(text, c.lang)
-    const d = await decide(c, text, async (pin) => pin !== gold.must_reject_pincode, now)
+    const d = await decide(c, text, async (pin) => /^\d{6}$/.test(pin) && pin !== '999999', now)
     tag = d.tag
     rejected ||= tag === 'badPin' || (tag === 'pincode' && /\d{4,5}\s*$/.test(text))
     c.ready = d.tag === 'proposal'

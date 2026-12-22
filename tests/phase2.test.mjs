@@ -45,7 +45,7 @@ function mock(t, reason, lang) {
   const writes = []
   const calls = []
   const s = { awb: report.awb, timeline: [], status: 'NDR', payment_mode: 'COD', opted_out: false }
-  const flags = { failPin: false, failOpt: false, lose: false }
+  const flags = { failPin: false, failOpt: false, lose: false, shipment: { ...report } }
   t.mock.method(globalThis, 'fetch', async (url, o) => {
     assert.equal(o.headers.Authorization, 'Bearer ' + key)
     const path = new URL(url).pathname.split('/').at(-1)
@@ -54,7 +54,7 @@ function mock(t, reason, lang) {
       return Response.json({
         data: [
           {
-            ...report,
+            ...flags.shipment,
             reason_code: reason,
             customer: { preferred_language: lang, phone: '0000000012' },
           },
@@ -90,6 +90,27 @@ function mock(t, reason, lang) {
     return Response.json(s)
   })
   return { key, writes, calls, s, flags }
+}
+for (const synthetic of [false, true]) {
+  dbTest(
+    'STOP scope across shipments with a shared ' +
+      (synthetic ? 'sandbox placeholder' : 'customer phone'),
+    async (t) => {
+      const { key, flags, s } = mock(t, reasons[0], 'en')
+      const open = (suffix) => {
+        const awb = (synthetic ? 'DLVS' : 'DLV2') + suffix
+        flags.shipment = { ...report, awb, ndr_id: (synthetic ? 'NDRS' : 'NDR2') + suffix }
+        Object.assign(s, { awb, opted_out: false, timeline: [] })
+        return start({ key, awb })
+      }
+      const first = await open('001')
+      await turn(first.conversation_id, 'STOP')
+      assert.deepEqual((await open('001')).messages, [])
+      const next = await open('002')
+      assert.equal(next.messages.length, synthetic ? 1 : 0)
+      assert.deepEqual((await turn(first.conversation_id, 'hello')).messages, [])
+    },
+  )
 }
 for (const lang of languages)
   for (const [i, reason] of reasons.entries()) {

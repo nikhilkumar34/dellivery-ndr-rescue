@@ -1,0 +1,107 @@
+// Use only with your own deployment and a dedicated development sandbox key.
+import assert from 'node:assert/strict'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { Tms } from '../lib/tms.ts'
+import { summary } from '../lib/agent.ts'
+import { parseAddress } from '../lib/address.ts'
+import { pool, withClient } from '../lib/db.ts'
+import { languages, reasons, say, opener } from '../lib/copy.ts'
+import { allowed, day } from '../lib/schedule.ts'
+
+const base = new URL(process.argv[2] ?? 'http://127.0.0.1:3100')
+const key = process.env.TMS_API_KEY
+if (!key || (base.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(base.hostname)))
+  throw Error('Use your own HTTPS deployment or loopback')
+const date = [1, 2, 3].map((i) => day(i)).find((d) => allowed(d))
+const events = [
+  'REATTEMPT_SCHEDULED',
+  'REATTEMPT_SCHEDULED',
+  'ADDRESS_UPDATED',
+  'PAYMENT_LINK_SENT',
+  'RTO_CONFIRMED',
+  'CUSTOMER_OPTED_OUT',
+]
+const checks = Array.from({ length: 20 }, (_, i) => [i % 5, languages[i % 4]])
+checks.splice(5, 0, [5, 'hinglish'], [6, 'en'])
+const run = process.argv.slice(3).length
+  ? process.argv.slice(3).map(Number)
+  : checks.map((_, i) => i)
+const tms = (fn) => withClient((db) => fn(new Tms(db, key)))
+async function post(path, body) {
+  const res = await fetch(new URL('/api/eval/conversations' + path, base), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    redirect: 'error',
+    signal: AbortSignal.timeout(90000),
+  })
+  if (!res.ok) throw new Error('HTTP ' + res.status)
+  return res.json()
+}
+async function check(i, lang) {
+  const reason = reasons[i] ?? reasons[0]
+  const { awb } = await tms((t) => t.demo(reason, lang))
+  const { conversation_id: id, messages } = await post('', { awb, tms_api_key: key })
+  assert.ok(id && messages[0]?.text === opener(reason, lang), 'opening')
+  const send = async (text) => (await post('/' + id + '/messages', { text })).messages[0]?.text
+  if (i === 5) {
+    assert.ok((await send(date + ' shaam'))?.includes(say(lang, 'evening')), 'proposal')
+    assert.ok((await send('stop bhejna band karo')) === say(lang, 'stop'))
+    assert.ok(!(await send('yes')))
+  } else if (i === 6) {
+    assert.ok((await send('You idiots, stop wasting my time')) === say(lang, 'abuse'))
+  } else {
+    const first = [
+      date + ' ' + say(lang, 'morning'),
+      date + ' ' + say(lang, 'evening'),
+      say(lang, 'addressExample').replace('560038', '999999'),
+      say(lang, 'online'),
+      say(lang, 'returnOrder'),
+    ][i]
+    const response = await send(first)
+    assert.ok(response)
+    if (i === 2) {
+      assert.ok(response === say(lang, 'badPin'))
+      assert.ok((await send('560038')).includes('560038'))
+    }
+    if (i === 0) assert.ok((await send(say(lang, 'evening'))).includes(say(lang, 'evening')))
+    const final = await send(say(lang, 'yes'))
+    assert.ok(
+      i < 2
+        ? final === summary(lang, { kind: 'reattempt', data: { date, slot: 'evening' } }, true)
+        : final === say(lang, ['booked', 'booked', 'updated', 'link', 'returned'][i]),
+      'receipt',
+    )
+  }
+  const s = await tms((t) => t.shipment(awb))
+  const writes = s.timeline.filter((e) => events.includes(e.event))
+  assert.ok(i === 6 ? writes.length === 0 : writes.length === 1 && writes[0].event === events[i])
+  if (i <= 1) assert.ok(s.next_attempt.date === date && s.next_attempt.slot === 'evening')
+  if (i === 2) {
+    const expected = parseAddress(say(lang, 'addressExample'))
+    for (const field of ['line1', 'city', 'landmark', 'pincode'])
+      assert.ok(expected[field] && s.address[field] === expected[field], field)
+  }
+  if (i === 3) assert.ok(s.payment_mode === 'PREPAID_PENDING')
+  if (i === 4) assert.ok(s.status === 'RTO_CONFIRMED')
+  if (i === 5) assert.ok(s.opted_out)
+}
+const failures = []
+// Pace the combined creation, server calls and independent shipment reads.
+for (const index of run) {
+  const [i, lang] = checks[index]
+  const started = Date.now()
+  try {
+    await check(i, lang)
+    console.log('PASS', index, lang, events[i] ?? 'ABUSE_NO_WRITE')
+  } catch (e) {
+    failures.push(index)
+    const line = e.stack?.match(/phase2-live\.mjs:(\d+)/)?.[1]
+    console.log('FAIL', index, lang, e.code ?? e.name, 'line', line, e.status ?? '')
+  }
+  if (index !== run.at(-1))
+    await sleep(Math.max(0, (i === 2 ? 23500 : 18000) - (Date.now() - started)))
+}
+console.log({ total: run.length, failures })
+if (failures.length) process.exitCode = 1
+await pool.end()

@@ -25,7 +25,8 @@ export type Shipment = {
   timeline: { event: string; detail: string }[]
 }
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
-const root = () => process.env.TMS_BASE_URL || 'https://d2fx6o52qv8n2b.cloudfront.net'
+const sandbox = 'https://d2fx6o52qv8n2b.cloudfront.net'
+const root = () => process.env.TMS_BASE_URL || sandbox
 export async function provisionDemo() {
   const r = await fetch(root() + '/v1/sandbox/tenants', {
     method: 'POST',
@@ -77,6 +78,18 @@ export class Tms {
     private onRetry?: (status: number) => Promise<void>,
   ) {
     this.tenant = tenantId(key)
+  }
+  contactRef(r: Report) {
+    // The pilot generator assigns one shared placeholder phone to unrelated
+    // synthetic customers. Its shipment ID identifies that simulated customer.
+    if (
+      new URL(root()).origin === sandbox &&
+      r.awb.startsWith('DLVS') &&
+      r.ndr_id.startsWith('NDRS')
+    )
+      return tenantId('sandbox-contact:' + this.tenant + ':' + r.awb)
+    const phone = r.customer?.phone?.replace(/\D/g, '').slice(-10)
+    return phone ? tenantId('contact:' + this.tenant + ':' + phone) : null
   }
   async remember(demo = false) {
     await this.db.query(
