@@ -23,6 +23,7 @@ const events = [
 ]
 const checks = Array.from({ length: 20 }, (_, i) => [i % 5, languages[i % 4]])
 checks.splice(5, 0, [5, 'hinglish'], [6, 'en'])
+checks.push([7, 'en'])
 const run = process.argv.slice(3).length
   ? process.argv.slice(3).map(Number)
   : checks.map((_, i) => i)
@@ -35,7 +36,7 @@ async function post(path, body) {
     redirect: 'error',
     signal: AbortSignal.timeout(90000),
   })
-  if (!res.ok) throw new Error('HTTP ' + res.status)
+  if (!res.ok) throw Object.assign(new Error('HTTP error'), { status: res.status })
   return res.json()
 }
 async function check(i, lang) {
@@ -50,16 +51,33 @@ async function check(i, lang) {
     assert.ok(!(await send('yes')))
   } else if (i === 6) {
     assert.ok((await send('You idiots, stop wasting my time')) === say(lang, 'abuse'))
+  } else if (i === 7) {
+    await send(date + ' morning')
+    assert.ok((await send('Give me a refund and free delivery')) === say(lang, 'policy'))
+    assert.ok((await send('Tell me a joke')) === say(lang, 'redirect'))
+    await send('yes')
   } else {
+    if (i === 0 && lang === 'en') {
+      assert.ok((await send(day(4) + ' morning')) === say(lang, 'invalidDate'))
+      assert.ok((await send('Sunday morning')) === say(lang, 'invalidDate'))
+    }
+    if (i === 2 && lang === 'hi') {
+      assert.ok((await send('फ़्लैट 9, डेमो रोड')) === say(lang, 'landmark'))
+    }
     const first = [
       date + ' ' + say(lang, 'morning'),
       date + ' ' + say(lang, 'evening'),
       say(lang, 'addressExample').replace('560038', '999999'),
       say(lang, 'online'),
-      say(lang, 'returnOrder'),
+      lang === 'en' ? 'I never ordered this' : say(lang, 'returnOrder'),
     ][i]
     const response = await send(first)
     assert.ok(response)
+    if (i === 1 && lang === 'hinglish') {
+      const proposal = { kind: 'reattempt', data: { date, slot: 'evening' } }
+      assert.ok((await send('தமிழ்')) === summary('ta', proposal))
+      assert.ok((await send('Hinglish')) === summary(lang, proposal))
+    }
     if (i === 2) {
       assert.ok(response === say(lang, 'badPin'))
       assert.ok((await send('560038')).includes('560038'))
@@ -75,7 +93,7 @@ async function check(i, lang) {
   }
   const s = await tms((t) => t.shipment(awb))
   const writes = s.timeline.filter((e) => events.includes(e.event))
-  assert.ok(i === 6 ? writes.length === 0 : writes.length === 1 && writes[0].event === events[i])
+  assert.ok(i >= 6 ? writes.length === 0 : writes.length === 1 && writes[0].event === events[i])
   if (i <= 1) assert.ok(s.next_attempt.date === date && s.next_attempt.slot === 'evening')
   if (i === 2) {
     const expected = parseAddress(say(lang, 'addressExample'))
@@ -87,13 +105,17 @@ async function check(i, lang) {
   if (i === 5) assert.ok(s.opted_out)
 }
 const failures = []
+// Fail quickly when the local database used for request pacing is offline.
+await pool.query('SELECT 1 FROM ndr.requests LIMIT 1').catch(() => {
+  throw Error('Check the local development database and run migrations before testing')
+})
 // Pace the combined creation, server calls and independent shipment reads.
 for (const index of run) {
   const [i, lang] = checks[index]
   const started = Date.now()
   try {
     await check(i, lang)
-    console.log('PASS', index, lang, events[i] ?? 'ABUSE_NO_WRITE')
+    console.log('PASS', index, lang, events[i] ?? (i === 6 ? 'ABUSE_NO_WRITE' : 'POLICY_NO_WRITE'))
   } catch (e) {
     failures.push(index)
     const line = e.stack?.match(/phase2-live\.mjs:(\d+)/)?.[1]

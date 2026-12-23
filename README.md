@@ -1,12 +1,17 @@
 # Dellivery NDR Rescue
 
-Reschedule a failed cash-on-delivery shipment in a WhatsApp-style web chat. Choose a date and slot, review the proposed change and confirm. The server checks the sandbox shipment timeline before showing a booking receipt.
+[Open the live chat](https://dellivery-ndr-rescue-e06q.onrender.com) · [Check database health](https://dellivery-ndr-rescue-e06q.onrender.com/api/health)
 
-**Phase 1 · Scheduling.** The web demo creates a synthetic missed delivery on first interaction. Free text supports simple scheduling requests in English and some Roman Hindi terms. The same service handles the two evaluation hooks. Address correction, payments, returns, the multilingual agent, complete TMS opt-out and the desk console remain future work.
+**Phase 2 · Multilingual delivery recovery.** Choose one of five failed-delivery scenarios and chat in English, Hinglish, Hindi or Tamil. The first message creates a synthetic sandbox shipment. The agent can schedule a reattempt, correct an address, request a prepaid link or confirm a return. It reads the proposal back and checks the TMS before reporting success.
+
+Try **Address issue** with the sample address. Change the PIN to `999999`, then send `560038` and check that the other details are preserved. Confirm to save. Use a fresh shipment for another test. Sending **STOP** opts out immediately. Only use fictional data.
+
+The free Render service can take time to wake up. Automatic outreach, a reminder for silent customers and the operator console are planned for Phase 3.
 
 - [Discovery note](docs/discovery.md) covers the current workflow, scope, success measures and open decisions.
 - [Acceptance matrix](docs/test-matrix.md) maps the rubric to test cases, expected outcomes and live evidence.
 - [Phase 1 verification](docs/phase-1.md) explains the failure tests, recovery model and deployment limits.
+- [Phase 2 verification](docs/phase-2.md) covers the language model, opt-out boundaries, sample replay and live sandbox checks.
 
 ## Run the setup checks
 
