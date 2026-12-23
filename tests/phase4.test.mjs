@@ -94,12 +94,16 @@ dbTest(
     await send(id, 'today evening')
     now += 1000
     assert.deepEqual((await send(id, 'yes')).messages, [{ text: say('en', 'invalidDate') }])
+    assert.deepEqual((await send(id, 'today')).messages, [{ text: say('en', 'invalidDate') }])
     assert.deepEqual((await send(id, 'today morning')).messages, [
       { text: say('en', 'invalidDate') },
     ])
     assert.equal(c.posts.length, 0)
     await send(id, 'tomorrow evening')
+    assert.equal(c.posts.length, 0)
     await send(id, 'yes')
+    await send(id, 'yes')
+    assert.equal(c.posts.length, 1)
     assert.deepEqual(c.state.next_attempt, { date: '2026-12-28', slot: 'evening' })
   },
 )
@@ -177,6 +181,49 @@ dbTest(
     assert.equal((await withClient((db) => history(db, x))).length, 3)
   },
 )
+dbTest('Sunday Hindi walkthrough books only the corrected Monday morning slot', async (t) => {
+  const fake = setup(t)
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-27T17:00:00+05:30'))
+  const trace = await replay(fake, {
+    ...sample,
+    language: 'hi',
+    customer_turns: ['आज सुबह', 'कल शाम', 'कल सुबह', 'हाँ'],
+  })
+  assert.equal(trace.replies[0][0], say('hi', 'invalidDate'))
+  assert.match(trace.replies[1][0], /शाम/)
+  assert.match(trace.replies[2][0], /सुबह/)
+  assert.match(trace.replies[3][0], /सुबह/)
+  assert.deepEqual(trace.remote.posts.map((p) => p.turn), [4])
+  assert.deepEqual(trace.remote.state.next_attempt, { date: '2026-12-28', slot: 'morning' })
+  assert.deepEqual(trace.actions, [{ kind: 'reattempt', state: 'verified' }])
+})
+
+dbTest('TMS write outage sends the booking to review without claiming success', async (t) => {
+  const fake = sandbox()
+  const keys = []
+  t.mock.method(Date, 'now', () => fixed)
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (options.method === 'GET') return fake.fetch(url, options)
+    assert.ok(url.endsWith('/reattempt'))
+    keys.push(options.headers['Idempotency-Key'])
+    return new Response(null, { status: 503 })
+  })
+  const trace = await replay(fake, {
+    ...sample,
+    customer_turns: ['tomorrow evening', 'yes', 'yes'],
+  })
+  assert.equal(keys.length, 3)
+  assert.ok(keys[0])
+  assert.equal(new Set(keys).size, 1)
+  assert.deepEqual(trace.remote.state.timeline, [])
+  assert.ok(!trace.remote.state.next_attempt)
+  assert.equal(trace.events.filter((e) => e.event === 'write_error').length, 3)
+  assert.deepEqual(trace.actions, [{ kind: 'reattempt', state: 'review' }])
+  assert.equal(trace.local.state, 'review')
+  assert.deepEqual(trace.jobs, [{ kind: 'ops_review' }])
+  assert.deepEqual(trace.replies.slice(1), [[say('en', 'review')], [say('en', 'review')]])
+})
+
 dbTest('scorer rejects a wrong slot, missing receipt, early write and duplicate', async (t) => {
   const fake = setup(t)
   const s = {

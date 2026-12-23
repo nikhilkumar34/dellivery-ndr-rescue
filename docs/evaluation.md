@@ -77,7 +77,7 @@ The pilot uses local classifiers, simulated web chat and an existing free deploy
 | Hosted service | Render reported commit `06f59f2` live. The chat and desk returned HTTP 200, database health returned `ok=true` and authenticated desk monitoring showed the worker scanning. |
 | Hosted outcomes | 11/11 fresh sandbox scenarios passed on 23 December. Each used both evaluation hooks and an independent shipment read. Three evening bookings, three corrected addresses, one pending prepaid link, one return and one opt-out each produced a single matching event. Abuse and the policy override produced no shipment mutation. The worker completed a 41-page scan with no eligible items pending. |
 
-The hosted run used English, Hinglish, Hindi and Tamil. It included a language switch, a revised slot, natural confirmation phrases, an unsupported six-digit PIN replaced by a supported one, and a late “yes” after a policy refusal. It complements the five-digit format errors in the pilot dataset. No release blocker remained in these runs. Real Sunday testing, a fresh-clone rehearsal and the final walkthrough are still scheduled for Phase 5.
+The hosted run used English, Hinglish, Hindi and Tamil. It included a language switch, a revised slot, natural confirmation phrases, an unsupported six-digit PIN replaced by a supported one, and a late “yes” after a policy refusal. It complements the five-digit format errors in the pilot dataset. No release blocker remained in these runs. [Phase 5](release.md) records the fresh-clone rehearsal, live verification and remaining Sunday checks.
 
 ## Reproduce
 

@@ -2,7 +2,7 @@
 
 Each row describes a check and the evidence needed to pass it. **Review** covers discovery and scope. **Offline** uses a fake TMS and a controlled clock. **Live** uses the submitted deployment and an isolated sandbox tenant. Passing an offline check alone cannot qualify a mandatory live feature.
 
-See [Phase 1](phase-1.md) for scheduling and recovery, [Phase 2](phase-2.md) for multilingual outcomes and safety, [Phase 3](phase-3.md) for the desk, polling and timers, and [Phase 4](evaluation.md) for the complete replay, fault tests, unit cost and live checks. Keep raw traces private.
+See [Phase 1](phase-1.md) for scheduling and recovery, [Phase 2](phase-2.md) for multilingual outcomes and safety, [Phase 3](phase-3.md) for the desk, polling and timers, [Phase 4](evaluation.md) for replay and cost, and [Phase 5](release.md) for live release checks and rollback. Keep raw traces private.
 
 ## Mandatory features
 

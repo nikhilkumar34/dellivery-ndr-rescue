@@ -2,7 +2,9 @@
 
 [Open the live chat](https://dellivery-ndr-rescue-e06q.onrender.com) · [Operations desk](https://dellivery-ndr-rescue-e06q.onrender.com/ops) · [Database health](https://dellivery-ndr-rescue-e06q.onrender.com/api/health)
 
-**Phase 4 · Evaluated pilot.** Choose one of five failed-delivery scenarios and chat in English, Hinglish, Hindi or Tamil. The first message creates a synthetic sandbox shipment. The agent can schedule a reattempt, correct an address, request a prepaid link or confirm a return. It reads the proposal back and checks the TMS before reporting success.
+**Phase 5 · Release candidate.** Choose one of five failed-delivery scenarios and chat in English, Hinglish, Hindi or Tamil. The first message creates a synthetic sandbox shipment. The agent can schedule a reattempt, correct an address, request a prepaid link or confirm a return. It reads the proposal back and checks the TMS before reporting success.
+
+Start with the [20-minute walkthrough](docs/walkthrough.md) for a guided demo. The [release guide](docs/release.md) covers reviewer access, architecture, environment settings, live evidence, Sunday verification and rollback.
 
 Try **Address issue** with the sample address. Change the PIN to `999999`, then send `560038` and check that the other details are preserved. Confirm to save. Use a fresh shipment for another test. Sending **STOP** opts out immediately. Only use fictional data.
 
