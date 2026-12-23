@@ -12,6 +12,7 @@
     "build": "next build --webpack",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.mjs",
+    "evaluate": "node --env-file-if-exists=.env --import tsx scripts/evaluate.mjs",
     "scan": "node --env-file-if-exists=.env --import tsx scripts/scan.ts",
     "worker": "node --env-file-if-exists=.env --import tsx scripts/worker.ts"
   },

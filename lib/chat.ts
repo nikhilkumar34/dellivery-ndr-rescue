@@ -4,7 +4,7 @@ import { ingest, provisionDemo, Tms, type Proposal, type Report, type Shipment }
 import { allowed } from './schedule'
 import { complete, decide, summary, type Choice, type Draft } from './agent'
 import { locale, opener, say, reasons, type Reason, type Language } from './copy'
-import { intent, language, stop, positive } from './intent'
+import { intent, language, stop, confirms } from './intent'
 import type { Address } from './address'
 
 type Action = {
@@ -466,7 +466,9 @@ async function capture(db: DB, c: Case, text: string) {
   await cancelTimers(db, c.id)
   await message(db, c.id, 'customer', text)
   // Only a direct customer confirmation of an outstanding desk proposal counts.
-  const approved = !!c.owner && c.state === 'confirm' && positive(text) && complete(unpack(c))
+  const proposal = unpack(c)
+  const approved =
+    !!c.owner && c.state === 'confirm' && complete(proposal) && confirms(text, proposal.kind)
   await db.query(
     `UPDATE ndr.conversations SET customer_confirmed=$2,locale=$3,
      state=CASE WHEN state='confirm' AND NOT $2 THEN 'open' ELSE state END,

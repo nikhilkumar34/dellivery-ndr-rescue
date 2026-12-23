@@ -29,12 +29,15 @@ export function parseAddress(
   if (awaiting === 'lookup' && /^(retry|again|yes|हाँ|ஆம்|haan)$/i.test(s)) return draft
   // Remove conversation preambles before parsing only the new address components.
   s = s
+    .replace(/^use\s+(?=(?:unit|flat|house|plot|door|block|apartment|building)\b)/i, '')
     .replace(/^.*?(?:wrong|missing|galat hai|missing tha|गलत है|தவறு)[.।!]\s*/i, '')
     .replace(
       /^(?:it is|(?:my |the )?(?:correct |full |new |updated )?address(?: is)?|deliver (?:to|at)|pata|पता|முகவரி)\s*[:=-]?\s+/i,
       '',
     )
-  const cityMatch = s.match(/(?:^|[, ]+)(?:city|शहर|நகரம்)\s*[:=-]?\s+([^,]+)/i)
+  const cityMatch = s.match(
+    /(?:^|[, ]+)(?:city|शहर|நகரம்)\s*[:=-]?\s+(?!(?:near|opposite|landmark)\b)([^,]+?)(?=,|$|\s+(?:near|opposite|landmark)\b)/i,
+  )
   if (cityMatch) {
     draft.city = clean(cityMatch[1])
     s = s.replace(cityMatch[0], '')

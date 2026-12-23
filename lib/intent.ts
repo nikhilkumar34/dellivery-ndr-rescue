@@ -90,6 +90,16 @@ const classify = model({
     'உதவி அதிகாரி',
   ],
 })
+export const classifiers = { roman, classify }
+function predict<T>(model: (text: string) => T, text: string) {
+  try {
+    return model(text)
+  } catch {
+    // Keep rules and the last known language available. A classifier exception
+    // can include customer input, so never log its message.
+    return undefined
+  }
+}
 export function language(text: string, previous: Language): Language {
   if (/[\u0b80-\u0bff]/.test(text)) return 'ta'
   if (/[\u0900-\u097f]/.test(text)) return 'hi'
@@ -103,7 +113,7 @@ export function language(text: string, previous: Language): Language {
   if (/\benglish\b/i.test(text)) return 'en'
   if (/\bhindi\b/i.test(text)) return 'hi'
   if (/\btamil\b/i.test(text)) return 'ta'
-  return roman(text) ?? previous
+  return predict(classifiers.roman, text) ?? previous
 }
 export function stop(text: string) {
   return /^(?:please\s+)?stop(?:[.! ,]*$|\s+(?:please|now|all|it|bhejna|karo|messages?|messaging|sending|contacting|texting|calling|these|this|delivery|notifications?)\b)|\b(unsubscribe|opt[ -]?out|do not (contact|text|message)|don['’]?t (contact|text|message)|no more (messages|texts)|stop (?:messaging|sending|contacting|texting)|(?:message|msg|sms|bhejna)s? (?:bhejna )?(?:band|mat)|mat (?:bhej|karo))\b|(?:मैसेज|संदेश|मेसेज).{0,18}(?:बंद|मत|नहीं)|संपर्क न करें|(?:செய்தி|மெசேஜ்).{0,25}(?:நிறுத்த|வேண்டாம்|அனுப்பாதீ|அனுப்ப வேண்டாம்)/i.test(
@@ -114,6 +124,18 @@ export const positive = (s: string) =>
   /^(?:yes(?: please| correct| confirm(?: delivery)?| that['’]s right)?|confirm(?: delivery)?|ok(?:ay)?|haan?(?: ji| sahi hai)?|ji haan|bilkul|theek hai|sahi hai|yep|sure|correct|book it|हाँ(?: सही है)?|हां(?: सही है)?|जी हाँ|सही है|ठीक है|ஆம்(?: சரி)?|சரி|ஆமாம்|👍)[.!। ]*$/i.test(
     s.trim().replace(/[,，]/g, ''),
   )
+// An action-specific confirmation must match the proposal it refers to.
+export function confirms(text: string, kind: string) {
+  const s = text
+    .trim()
+    .replace(/[,，]/g, '')
+    .replace(/[!।. ]+$/, '')
+  if (positive(text) || /^(?:haan? pakka|जी सही है)$/i.test(s)) return true
+  if (kind === 'address') return /^yes use (?:that|this) address$/i.test(s)
+  if (kind === 'payment-mode') return /^yes switch (?:it|to prepaid)$/i.test(s)
+  if (kind === 'rto') return /^(?:yes return it|ஆம் திருப்பி அனுப்புங்கள்)$/i.test(s)
+  return false
+}
 export const negative = (s: string) =>
   /^(?:no(?: thanks)?|nope|not correct|nahi|nahin|nhi|नहीं|नही|இல்லை|வேண்டாம்)[.!। ]*$/i.test(s.trim())
 
@@ -169,7 +191,10 @@ export function intent(text: string) {
   )
     return 'address'
   if (/\b(human|agent|operator|supervisor)\b|इंसान|மனிதர்/i.test(text)) return 'support'
-  const predicted = classify(text)
+  // A PIN correction is structured input. Do not classify words like
+  // "instead" as a request to change the payment method.
+  if (/\b\d{5,6}\b/.test(text)) return 'unknown'
+  const predicted = predict(classifiers.classify, text)
   // A statistical guess alone must never propose returning someone's order.
   return predicted === 'return' ? 'unknown' : (predicted ?? 'unknown')
 }

@@ -1,6 +1,6 @@
 import { dateText, opener, say, type Language, type Phrase, type Reason } from './copy'
 import { type Address, type AddressDraft, missingAddress, parseAddress } from './address'
-import { intent, positive, negative } from './intent'
+import { intent, positive, negative, confirms } from './intent'
 import { allowed, propose, mentionsTime } from './schedule'
 import type { Proposal } from './tms'
 
@@ -83,7 +83,7 @@ export async function decide(
     const choice: Choice = { kind: 'address', data: { line1, landmark, city, pincode } }
     return confirming ? { write: choice, text: '', tag: 'confirmed' } : offer(choice)
   }
-  if (positive(text)) {
+  if (positive(text) || (c.ready && complete(draft) && confirms(text, draft.kind))) {
     if (c.ready && complete(draft)) {
       if (draft.kind === 'address') return address(draft.data, true)
       if (draft.kind === 'reattempt' && !allowed(draft.data.date, now)) return ask('invalidDate')

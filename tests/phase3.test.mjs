@@ -1,6 +1,7 @@
 import test, { before, after } from 'node:test'
 import { randomUUID, createHash } from 'node:crypto'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
+import { isolatedSchema } from './helpers/schema.mjs'
 import assert from 'node:assert/strict'
 import { pool, withClient, unseal } from '../lib/db.ts'
 import { operate, start, turn, processDue } from '../lib/chat.ts'
@@ -17,24 +18,12 @@ process.env.TMS_API_KEY = key
 process.env.REMINDER_AFTER_MINUTES = '30'
 process.env.HANDOFF_AFTER_MINUTES = '60'
 const date = [1, 2, 3].map((i) => day(i)).find((d) => allowed(d))
-const schema = 'desk_' + randomUUID().replaceAll('-', '')
-// Give this test process a separate demo tenant without changing any development reports.
+let finish
 before(async () => {
-  if (!process.env.DATABASE_URL) return
-  pool.on('connect', (client) => {
-    const query = client.query.bind(client)
-    client.query = (sql, ...args) =>
-      query(typeof sql === 'string' ? sql.replace(/\bndr\b/g, schema) : sql, ...args)
-  })
-  for (const f of readdirSync('migrations')
-    .filter((n) => n.endsWith('.sql'))
-    .sort()) {
-    await pool.query(readFileSync('migrations/' + f, 'utf8').split('-- Down Migration')[0])
-  }
+  if (process.env.DATABASE_URL) finish = await isolatedSchema()
 })
 after(async () => {
-  if (process.env.DATABASE_URL) await pool.query('DROP SCHEMA ' + schema + ' CASCADE')
-  await pool.end()
+  await finish?.()
 })
 function mock(t) {
   const records = new Map()

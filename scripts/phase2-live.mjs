@@ -24,9 +24,23 @@ const events = [
 const checks = Array.from({ length: 20 }, (_, i) => [i % 5, languages[i % 4]])
 checks.splice(5, 0, [5, 'hinglish'], [6, 'en'])
 checks.push([7, 'en'])
-const run = process.argv.slice(3).length
-  ? process.argv.slice(3).map(Number)
-  : checks.map((_, i) => i)
+const release = process.argv.includes('--release')
+const selected = process.argv
+  .slice(3)
+  .filter((arg) => arg !== '--release')
+  .map(Number)
+const run = selected.length
+  ? selected
+  : release
+    ? [0, 1, 2, 5, 6, 9, 10, 12, 14, 21, 22]
+    : checks.map((_, i) => i)
+const alternate = {
+  '1-hinglish': 'Haan, pakka',
+  '0-hi': 'जी, सही है।',
+  '2-en': 'Yes, use that address.',
+  '3-en': 'Yes, switch it.',
+  '4-ta': 'ஆம், திருப்பி அனுப்புங்கள்.',
+}
 const tms = (fn) => withClient((db) => fn(new Tms(db, key)))
 async function post(path, body) {
   const res = await fetch(new URL('/api/eval/conversations' + path, base), {
@@ -80,10 +94,12 @@ async function check(i, lang) {
     }
     if (i === 2) {
       assert.ok(response === say(lang, 'badPin'))
-      assert.ok((await send('560038')).includes('560038'))
+      const replacement = release && lang === 'en' ? 'Sorry, use 560038 instead.' : '560038'
+      assert.ok((await send(replacement)).includes('560038'))
     }
     if (i === 0) assert.ok((await send(say(lang, 'evening'))).includes(say(lang, 'evening')))
-    const final = await send(say(lang, 'yes'))
+    const confirmation = release ? alternate[i + '-' + lang] : undefined
+    const final = await send(confirmation ?? say(lang, 'yes'))
     assert.ok(
       i < 2
         ? final === summary(lang, { kind: 'reattempt', data: { date, slot: 'evening' } }, true)
