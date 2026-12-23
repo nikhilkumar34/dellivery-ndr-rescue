@@ -1,17 +1,20 @@
 # Dellivery NDR Rescue
 
-[Open the live chat](https://dellivery-ndr-rescue-e06q.onrender.com) · [Check database health](https://dellivery-ndr-rescue-e06q.onrender.com/api/health)
+[Open the live chat](https://dellivery-ndr-rescue-e06q.onrender.com) · [Operations desk](https://dellivery-ndr-rescue-e06q.onrender.com/ops) · [Database health](https://dellivery-ndr-rescue-e06q.onrender.com/api/health)
 
-**Phase 2 · Multilingual delivery recovery.** Choose one of five failed-delivery scenarios and chat in English, Hinglish, Hindi or Tamil. The first message creates a synthetic sandbox shipment. The agent can schedule a reattempt, correct an address, request a prepaid link or confirm a return. It reads the proposal back and checks the TMS before reporting success.
+**Phase 3 · Live operations.** Choose one of five failed-delivery scenarios and chat in English, Hinglish, Hindi or Tamil. The first message creates a synthetic sandbox shipment. The agent can schedule a reattempt, correct an address, request a prepaid link or confirm a return. It reads the proposal back and checks the TMS before reporting success.
 
 Try **Address issue** with the sample address. Change the PIN to `999999`, then send `560038` and check that the other details are preserved. Confirm to save. Use a fresh shipment for another test. Sending **STOP** opts out immediately. Only use fictional data.
 
-The free Render service can take time to wake up. Automatic outreach, a reminder for silent customers and the operator console are planned for Phase 3.
+To try takeover, choose **Start without replying** and open **Operations desk** in a second tab. Sign in with your private operator code. Search for the six-character chat code, select **Take over** and send a reply. The customer tab updates automatically. Only the assigned operator can propose a change. The customer must approve it before the operator completes it.
+
+While running, the worker polls the dedicated demo tenant and checks silence timers. The default reminder is due after 30 minutes, with handoff at 60 minutes from first contact. Sleeping on free Render can delay either step.
 
 - [Discovery note](docs/discovery.md) covers the current workflow, scope, success measures and open decisions.
 - [Acceptance matrix](docs/test-matrix.md) maps the rubric to test cases, expected outcomes and live evidence.
 - [Phase 1 verification](docs/phase-1.md) explains the failure tests, recovery model and deployment limits.
 - [Phase 2 verification](docs/phase-2.md) covers the language model, opt-out boundaries, sample replay and live sandbox checks.
+- [Phase 3 verification](docs/phase-3.md) covers operator access, queue metrics, takeover, worker behavior and test evidence.
 
 ## Run the setup checks
 
@@ -38,9 +41,10 @@ Set `DATABASE_URL` in the new `.env` to match your database role and host. Skip 
 ```sh
 npm run db:migrate
 npm run db:migrate
+node scripts/setup-desk.mjs
 ```
 
-The first run creates the `ndr` schema, tables and indexes. The second should report no pending migrations.
+The first migration run creates the `ndr` schema, tables and indexes. The second should report no pending migrations. The desk setup generates two random operator codes in the ignored file `pilot-private/ops-access.txt` and adds their hashes to `.env`. These codes work only on servers configured with the matching hashes.
 
 ## Run the application
 
@@ -53,7 +57,7 @@ npm start
 
 Use a disposable database for tests. For development, run `npm run dev` instead of building and starting. Open [the chat](http://localhost:3000) and check [database health](http://localhost:3000/api/health). A new chat creates a new sandbox shipment. Never enter real customer information.
 
-The demo provisions one dedicated sandbox tenant on demand when `TMS_API_KEY` is empty. For a development key use the [TMS sandbox](https://d2fx6o52qv8n2b.cloudfront.net/) and store its response only in your local environment. Run `npm run scan` to ingest the development tenant’s open reports. Repeating the scan reconciles changes and deduplicates by tenant and NDR. Continuous outreach belongs to Phase 3.
+The demo provisions one dedicated sandbox tenant on demand when `TMS_API_KEY` is empty. For a development key use the [TMS sandbox](https://d2fx6o52qv8n2b.cloudfront.net/) and store its response only in your local environment. Run `npm run scan` to ingest the development tenant’s open reports once. Set `POLL_DEMO=true` for continuous polling and outreach on the demo tenant. Evaluation credentials are never selected for polling.
 
 Set `RECOVER_IN_WEB=true` to run recovery every 15 seconds while the server is active. For a standalone process set it to false and start `npm run worker` with the same database and secret. The [Render Blueprint](render.yaml) uses the web process for recovery, runs migrations on startup and generates the deployment secret.
 

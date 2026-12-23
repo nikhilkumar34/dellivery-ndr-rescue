@@ -80,7 +80,7 @@ try {
     console.log(
       'PASS takeover, operator isolation, human reply, release and confirmed evening booking',
     )
-    await sleep(16000)
+    await sleep(38500)
     const { conversation_id: address } = await call('chat', {
       reason: 'ADDRESS_ISSUE',
       language: 'en',
@@ -98,7 +98,7 @@ try {
     const slice = await ops('board', { filters: { search: updated.awb } })
     assert.equal(slice.metrics.rescued, 1)
     console.log('PASS PIN correction, verified timeline and rescue metric')
-    await sleep(15000)
+    await sleep(36000)
     const { conversation_id: stopped } = await call('chat', {
       reason: 'COD_NOT_READY',
       language: 'ta',

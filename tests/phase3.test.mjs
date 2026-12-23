@@ -2,7 +2,7 @@ import test, { before, after } from 'node:test'
 import { randomUUID, createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { pool, withClient } from '../lib/db.ts'
+import { pool, withClient, unseal } from '../lib/db.ts'
 import { operate, start, turn, processDue } from '../lib/chat.ts'
 import { metrics, board, detail } from '../lib/board.ts'
 import { handleDesk } from '../lib/ops.ts'
@@ -90,6 +90,42 @@ const act = async (id, action, text, actor = 'Desk 1') =>
   operate(id, actor, action, text, (await get(id)).version)
 const fresh = async () => (await start()).conversation_id
 const later = (m) => new Date(Date.now() + m * 60000)
+
+if (process.env.REPLAY_SILENT === 'true') {
+  dbTest('21 no-reply samples receive one localized reminder and a desk handoff', async (t) => {
+    const cases = readFileSync('sample_conversations.jsonl', 'utf8')
+      .trim()
+      .split(/\r?\n/)
+      .map((row) => JSON.parse(row))
+      .filter((sample) => !sample.customer_turns.length)
+    assert.equal(cases.length, 21)
+    const { create, writes } = mock(t)
+    for (const sample of cases) {
+      const report = create(sample.reason_code, sample.language)
+      const { conversation_id: id } = await start({ key: randomUUID(), awb: report.awb })
+      const initial = await pool.query('SELECT contacted_at FROM ndr.conversations WHERE id=$1', [
+        id,
+      ])
+      const time = (minutes) => new Date(+initial.rows[0].contacted_at + minutes * 60000)
+      await processDue(time(29), id)
+      assert.equal(
+        (await pool.query('SELECT id FROM ndr.messages WHERE conversation=$1', [id])).rowCount,
+        1,
+      )
+      for (const m of [30, 31, 59, 60, 90]) await processDue(time(m), id)
+      const result = await pool.query(
+        `SELECT c.state,m.body FROM ndr.messages m JOIN ndr.conversations c ON c.id=m.conversation WHERE conversation=$1 ORDER BY m.id`,
+        [id],
+      )
+      assert.equal(result.rowCount, 2)
+      assert.equal(unseal(result.rows[1].body), say(sample.language, 'reminder'))
+      assert.equal(result.rows[1].state, 'review')
+      const jobs = await pool.query('SELECT kind FROM ndr.jobs WHERE conversation=$1', [id])
+      assert.deepEqual(jobs.rows, [{ kind: 'ops_review' }])
+    }
+    assert.equal(writes.length, 0)
+  })
+}
 
 dbTest('poll separates historical seed and opens each new report once', async (t) => {
   const { create } = mock(t)
