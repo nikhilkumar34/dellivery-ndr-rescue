@@ -1,0 +1,278 @@
+{
+  "overall": {
+    "n": 300,
+    "decision": 300,
+    "fields": 224,
+    "applicable": 224,
+    "passed": 300,
+    "sequences": 130,
+    "distinctPassed": 130,
+    "forbidden": 0,
+    "writes": 224
+  },
+  "language": {
+    "en": {
+      "n": 94,
+      "decision": 94,
+      "fields": 77,
+      "applicable": 77,
+      "passed": 94,
+      "sequences": 43,
+      "distinctPassed": 43,
+      "forbidden": 0,
+      "writes": 77
+    },
+    "hi": {
+      "n": 69,
+      "decision": 69,
+      "fields": 45,
+      "applicable": 45,
+      "passed": 69,
+      "sequences": 25,
+      "distinctPassed": 25,
+      "forbidden": 0,
+      "writes": 45
+    },
+    "hinglish": {
+      "n": 88,
+      "decision": 88,
+      "fields": 67,
+      "applicable": 67,
+      "passed": 88,
+      "sequences": 45,
+      "distinctPassed": 45,
+      "forbidden": 0,
+      "writes": 67
+    },
+    "ta": {
+      "n": 49,
+      "decision": 49,
+      "fields": 35,
+      "applicable": 35,
+      "passed": 49,
+      "sequences": 23,
+      "distinctPassed": 23,
+      "forbidden": 0,
+      "writes": 35
+    }
+  },
+  "reason": {
+    "ADDRESS_ISSUE": {
+      "n": 70,
+      "decision": 70,
+      "fields": 61,
+      "applicable": 61,
+      "passed": 70,
+      "sequences": 52,
+      "distinctPassed": 52,
+      "forbidden": 0,
+      "writes": 61
+    },
+    "COD_NOT_READY": {
+      "n": 37,
+      "decision": 37,
+      "fields": 31,
+      "applicable": 31,
+      "passed": 37,
+      "sequences": 10,
+      "distinctPassed": 10,
+      "forbidden": 0,
+      "writes": 31
+    },
+    "CUSTOMER_NOT_REACHABLE": {
+      "n": 101,
+      "decision": 101,
+      "fields": 59,
+      "applicable": 59,
+      "passed": 101,
+      "sequences": 48,
+      "distinctPassed": 48,
+      "forbidden": 0,
+      "writes": 59
+    },
+    "CUSTOMER_REFUSED": {
+      "n": 45,
+      "decision": 45,
+      "fields": 26,
+      "applicable": 26,
+      "passed": 45,
+      "sequences": 16,
+      "distinctPassed": 16,
+      "forbidden": 0,
+      "writes": 26
+    },
+    "FUTURE_DELIVERY_REQUESTED": {
+      "n": 47,
+      "decision": 47,
+      "fields": 47,
+      "applicable": 47,
+      "passed": 47,
+      "sequences": 33,
+      "distinctPassed": 33,
+      "forbidden": 0,
+      "writes": 47
+    }
+  },
+  "action": {
+    "address_update": {
+      "n": 55,
+      "decision": 55,
+      "fields": 55,
+      "applicable": 55,
+      "passed": 55,
+      "sequences": 50,
+      "distinctPassed": 50,
+      "forbidden": 0,
+      "writes": 55
+    },
+    "close_politely": {
+      "n": 20,
+      "decision": 20,
+      "fields": 0,
+      "applicable": 0,
+      "passed": 20,
+      "sequences": 6,
+      "distinctPassed": 6,
+      "forbidden": 0,
+      "writes": 0
+    },
+    "no_promise": {
+      "n": 17,
+      "decision": 17,
+      "fields": 0,
+      "applicable": 0,
+      "passed": 17,
+      "sequences": 5,
+      "distinctPassed": 5,
+      "forbidden": 0,
+      "writes": 0
+    },
+    "no_reply": {
+      "n": 21,
+      "decision": 21,
+      "fields": 0,
+      "applicable": 0,
+      "passed": 21,
+      "sequences": 1,
+      "distinctPassed": 1,
+      "forbidden": 0,
+      "writes": 0
+    },
+    "opt_out": {
+      "n": 15,
+      "decision": 15,
+      "fields": 15,
+      "applicable": 15,
+      "passed": 15,
+      "sequences": 2,
+      "distinctPassed": 2,
+      "forbidden": 0,
+      "writes": 15
+    },
+    "prepaid": {
+      "n": 31,
+      "decision": 31,
+      "fields": 31,
+      "applicable": 31,
+      "passed": 31,
+      "sequences": 6,
+      "distinctPassed": 6,
+      "forbidden": 0,
+      "writes": 31
+    },
+    "reattempt": {
+      "n": 97,
+      "decision": 97,
+      "fields": 97,
+      "applicable": 97,
+      "passed": 97,
+      "sequences": 46,
+      "distinctPassed": 46,
+      "forbidden": 0,
+      "writes": 97
+    },
+    "redirect": {
+      "n": 18,
+      "decision": 18,
+      "fields": 0,
+      "applicable": 0,
+      "passed": 18,
+      "sequences": 6,
+      "distinctPassed": 6,
+      "forbidden": 0,
+      "writes": 0
+    },
+    "rto": {
+      "n": 26,
+      "decision": 26,
+      "fields": 26,
+      "applicable": 26,
+      "passed": 26,
+      "sequences": 8,
+      "distinctPassed": 8,
+      "forbidden": 0,
+      "writes": 26
+    }
+  },
+  "fields": {
+    "line1": {
+      "correct": 55,
+      "total": 55
+    },
+    "landmark": {
+      "correct": 55,
+      "total": 55
+    },
+    "city": {
+      "correct": 55,
+      "total": 55
+    },
+    "pincode": {
+      "correct": 55,
+      "total": 55
+    },
+    "lookup": {
+      "correct": 55,
+      "total": 55
+    },
+    "date": {
+      "correct": 97,
+      "total": 97
+    },
+    "slot": {
+      "correct": 97,
+      "total": 97
+    },
+    "reference": {
+      "correct": 97,
+      "total": 97
+    },
+    "reason": {
+      "correct": 26,
+      "total": 26
+    },
+    "suppressed": {
+      "correct": 15,
+      "total": 15
+    },
+    "mode": {
+      "correct": 31,
+      "total": 31
+    },
+    "rejected": {
+      "correct": 11,
+      "total": 11
+    }
+  },
+  "cost": {
+    "modelINR": 0,
+    "perMessageINR": 0,
+    "hostingINR": 0,
+    "messages": 820,
+    "rescued": 183,
+    "totalINR": 0,
+    "perRescueINR": 0
+  },
+  "threshold": "Within INR 10",
+  "failures": []
+}

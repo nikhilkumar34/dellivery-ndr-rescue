@@ -2,7 +2,7 @@
 
 [Open the live chat](https://dellivery-ndr-rescue-e06q.onrender.com) · [Operations desk](https://dellivery-ndr-rescue-e06q.onrender.com/ops) · [Database health](https://dellivery-ndr-rescue-e06q.onrender.com/api/health)
 
-**Phase 3 · Live operations.** Choose one of five failed-delivery scenarios and chat in English, Hinglish, Hindi or Tamil. The first message creates a synthetic sandbox shipment. The agent can schedule a reattempt, correct an address, request a prepaid link or confirm a return. It reads the proposal back and checks the TMS before reporting success.
+**Phase 4 · Evaluated pilot.** Choose one of five failed-delivery scenarios and chat in English, Hinglish, Hindi or Tamil. The first message creates a synthetic sandbox shipment. The agent can schedule a reattempt, correct an address, request a prepaid link or confirm a return. It reads the proposal back and checks the TMS before reporting success.
 
 Try **Address issue** with the sample address. Change the PIN to `999999`, then send `560038` and check that the other details are preserved. Confirm to save. Use a fresh shipment for another test. Sending **STOP** opts out immediately. Only use fictional data.
 
@@ -15,6 +15,7 @@ While running, the worker polls the dedicated demo tenant and checks silence tim
 - [Phase 1 verification](docs/phase-1.md) explains the failure tests, recovery model and deployment limits.
 - [Phase 2 verification](docs/phase-2.md) covers the language model, opt-out boundaries, sample replay and live sandbox checks.
 - [Phase 3 verification](docs/phase-3.md) covers operator access, queue metrics, takeover, worker behavior and test evidence.
+- [Phase 4 evaluation](docs/evaluation.md) reports action and execution accuracy, live TMS checks, failure tests and estimated rupees per provisional rescue.
 
 ## Run the setup checks
 
@@ -26,6 +27,12 @@ npm test
 ```
 
 Without an exported `DATABASE_URL`, database tests are skipped. GitHub Actions provisions PostgreSQL and runs the full suite on each push and pull request.
+
+## Replay the pilot
+
+With the private `sample_conversations.jsonl` in the project root and a local PostgreSQL connection in `.env`, run `npm run evaluate`. The runner creates an isolated schema, uses the production evaluation handlers with an in-memory TMS, and drops the schema on exit. It rejects remote database URLs. The 300 conversations include repeated wording, so it also scores the 130 distinct sequences. A mismatch exits with a nonzero status.
+
+Use `npm run evaluate -- --review` for a safe sample of policy replies or `npm run --silent evaluate -- --json` for aggregate results. The [evaluation guide](docs/evaluation.md) explains cost inputs and separate hosted tests. The old `scripts/replay-agent.mjs` checks only the decision layer.
 
 ## Initialize a development database
 
