@@ -13,6 +13,12 @@ export function locale(s?: string | null): Language {
   return languages.find((l) => l === s) ?? 'en'
 }
 const phrases = {
+  reminder: [
+    'Just checking in. Would you like help with this delivery? Reply STOP to opt out.',
+    'Delivery mein madad chahiye? Messages band karne ke liye STOP likhein.',
+    'क्या आपको डिलीवरी में मदद चाहिए? संदेश बंद करने के लिए STOP लिखें।',
+    'டெலிவரிக்கு உதவி வேண்டுமா? செய்திகள் வேண்டாமெனில் STOP என அனுப்பவும்.',
+  ],
   CUSTOMER_NOT_REACHABLE: [
     'We missed you on our last delivery attempt. Which day and time would work for another try?',
     'Delivery ke waqt aapse baat nahi ho paayi. Kaun se din aur kis time dobara aayein?',

@@ -1,6 +1,33 @@
 * {
   box-sizing: border-box;
 }
+.desk-access,
+.begin-demo,
+.demo-info {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 18px;
+  font-size: 13px;
+  color: #006c60;
+  text-decoration: none;
+  font-weight: 600;
+  padding: 0;
+}
+.desk-access:hover,
+.begin-demo:hover {
+  text-decoration: underline;
+}
+.operator-label {
+  display: block;
+  font-size: 12px;
+  color: #006c60;
+  margin-bottom: 4px;
+}
+.demo-info {
+  color: #58706e;
+  font-weight: 500;
+}
 body {
   margin: 0;
   background: #f3f6f6;
@@ -480,6 +507,12 @@ footer {
   }
   .details {
     padding: 8px 16px;
+  }
+  .details .begin-demo,
+  .details .demo-info,
+  .details .desk-access {
+    margin-top: 6px;
+    font-size: 12px;
   }
   .details p,
   ol {

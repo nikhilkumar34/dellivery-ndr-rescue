@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { type DB, Failure, locked, seal, transaction, unseal, withClient } from './db'
 import { ingest, provisionDemo, Tms, type Proposal, type Report, type Shipment } from './tms'
 import { allowed } from './schedule'
-import { decide, summary, type Choice, type Draft } from './agent'
+import { complete, decide, summary, type Choice, type Draft } from './agent'
 import { locale, opener, say, reasons, type Reason, type Language } from './copy'
-import { language, stop } from './intent'
+import { intent, language, stop, positive } from './intent'
 import type { Address } from './address'
 
 type Action = {
@@ -15,6 +15,8 @@ type Action = {
 }
 type Demo = { reason: Reason; language: Language }
 type Case = {
+  owner: string | null
+  customer_confirmed: boolean
   id: string
   tenant: string
   awb: string
@@ -60,7 +62,7 @@ async function load(db: DB, id: string): Promise<Case> {
   if (!c) throw new Failure(404, 'conversation_not_found')
   return c
 }
-async function demoKey(db: DB) {
+export async function demoKey(db: DB) {
   return locked(db, 'demo-key', async () => {
     const {
       rows: [row],
@@ -84,56 +86,69 @@ export function start(input?: { key: string; awb: string }, demo?: Demo) {
     const city = r.address?.city || snapshot.address?.city
     const preferred = demo?.language ?? r.customer?.preferred_language
     const lang = locale(preferred)
-    return transaction(db, async () => {
-      await tms.remember()
-      await ingest(db, tms.tenant, r)
-      const {
-        rows: [created],
-      } = await db.query(
-        `INSERT INTO ndr.conversations(tenant,ndr_id,locale,city_cipher,contact_ref)
+    return locked(db, ref ?? r.awb, () =>
+      transaction(db, async () => {
+        await tms.remember()
+        await ingest(db, tms.tenant, r)
+        const {
+          rows: [created],
+        } = await db.query(
+          `INSERT INTO ndr.conversations(tenant,ndr_id,locale,city_cipher,contact_ref)
         VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id`,
-        [tms.tenant, r.ndr_id, lang, city ? seal(city) : null, ref],
-      )
-      const {
-        rows: [c],
-      } = await db.query(
-        'SELECT id,state FROM ndr.conversations WHERE tenant=$1 AND ndr_id=$2 FOR UPDATE',
-        [tms.tenant, r.ndr_id],
-      )
-      const conversation_id: string = c.id
-      const suppressed = await db.query(
-        'SELECT 1 FROM ndr.opt_outs WHERE tenant=$1 AND (awb=$2 OR contact_ref=$3)',
-        [tms.tenant, r.awb, ref],
-      )
-      if (snapshot.opted_out || suppressed.rowCount || c.state === 'stopped') {
-        await db.query("UPDATE ndr.conversations SET state='stopped' WHERE id=$1", [c.id])
-        return { conversation_id, ...silent }
-      }
-      if (!created) {
-        const { rows } = await db.query(
-          "SELECT body FROM ndr.messages WHERE conversation=$1 AND actor='agent' ORDER BY id DESC LIMIT 1",
-          [c.id],
+          [tms.tenant, r.ndr_id, lang, city ? seal(city) : null, ref],
         )
-        return { conversation_id, messages: rows.map((m) => ({ text: unseal(m.body) })) }
-      }
-      await event(db, c.id, 'ndr_received', { reason: r.reason_code, attempt: r.attempt_no })
-      if (
-        snapshot.next_attempt ||
-        snapshot.status === 'RTO_CONFIRMED' ||
-        snapshot.payment_mode === 'PREPAID_PENDING' ||
-        snapshot.timeline.some((t) => t.event === 'ADDRESS_UPDATED')
-      ) {
-        await db.query("UPDATE ndr.conversations SET state='done' WHERE id=$1", [c.id])
-        return {
-          conversation_id,
-          ...(await reply(db, c.id, say(lang, 'existing'))),
+        const {
+          rows: [c],
+        } = await db.query(
+          'SELECT id,state FROM ndr.conversations WHERE tenant=$1 AND ndr_id=$2 FOR UPDATE',
+          [tms.tenant, r.ndr_id],
+        )
+        const conversation_id: string = c.id
+        const suppressed = await db.query(
+          'SELECT 1 FROM ndr.opt_outs WHERE tenant=$1 AND (awb=$2 OR contact_ref=$3)',
+          [tms.tenant, r.awb, ref],
+        )
+        if (snapshot.opted_out || suppressed.rowCount || c.state === 'stopped') {
+          await db.query("UPDATE ndr.conversations SET state='stopped' WHERE id=$1", [c.id])
+          return { conversation_id, ...silent }
         }
-      }
-      const greeting = reasons.includes(r.reason_code as Reason)
-        ? opener(r.reason_code as Reason, lang, !preferred)
-        : say(lang, 'redirect')
-      return { conversation_id, ...(await reply(db, c.id, greeting)) }
-    })
+        if (!created) {
+          const { rows } = await db.query(
+            "SELECT body FROM ndr.messages WHERE conversation=$1 AND actor='agent' ORDER BY id DESC LIMIT 1",
+            [c.id],
+          )
+          return { conversation_id, messages: rows.map((m) => ({ text: unseal(m.body) })) }
+        }
+        await event(db, c.id, 'ndr_received', { reason: r.reason_code, attempt: r.attempt_no })
+        if (
+          snapshot.next_attempt ||
+          snapshot.status === 'RTO_CONFIRMED' ||
+          snapshot.payment_mode === 'PREPAID_PENDING' ||
+          snapshot.timeline.some((t) => t.event === 'ADDRESS_UPDATED')
+        ) {
+          await db.query("UPDATE ndr.conversations SET state='done' WHERE id=$1", [c.id])
+          return {
+            conversation_id,
+            ...(await reply(db, c.id, say(lang, 'existing'))),
+          }
+        }
+        const greeting = reasons.includes(r.reason_code as Reason)
+          ? opener(r.reason_code as Reason, lang, !preferred)
+          : say(lang, 'redirect')
+        const reminder = Number(process.env.REMINDER_AFTER_MINUTES || 30)
+        const handoff = Number(process.env.HANDOFF_AFTER_MINUTES || 60)
+        if (!(reminder > 0 && handoff > reminder && Number.isFinite(handoff)))
+          throw new Failure(503, 'timer_configuration')
+        await db.query('UPDATE ndr.conversations SET contacted_at=now() WHERE id=$1', [c.id])
+        await db.query(
+          `INSERT INTO ndr.jobs VALUES
+        ($1,'reminder',now()+$2*interval '1 minute'),($1,'handoff',now()+$3*interval '1 minute')`,
+          [c.id, reminder, handoff],
+        )
+        await event(db, c.id, 'outreach')
+        return { conversation_id, ...(await reply(db, c.id, greeting)) }
+      }),
+    )
   })
 }
 
@@ -185,7 +200,10 @@ async function settle(db: DB, c: Case, a: Action, status: 'verified' | 'review' 
     await event(db, c.id, status, { action: a.id, kind: a.kind })
     if (a.kind === 'opt-out' || c.state === 'stopped') return silent
     const state = { verified: 'done', review: 'review', rejected: 'open' }[status]
-    await db.query('UPDATE ndr.conversations SET state=$2,proposal=NULL WHERE id=$1', [c.id, state])
+    await db.query(
+      'UPDATE ndr.conversations SET state=$2,proposal=NULL,owner=NULL,customer_confirmed=false WHERE id=$1',
+      [c.id, state],
+    )
     if (status === 'review') await desk(db, c.id)
     return reply(
       db,
@@ -297,7 +315,7 @@ async function optOut(db: DB, c: Case, text: string, send: typeof fetch) {
       [c.tenant, c.awb, c.contact_ref],
     )
     await db.query(
-      `UPDATE ndr.conversations SET state='stopped',proposal=NULL,version=version+1,locale=$3
+      `UPDATE ndr.conversations SET state='stopped',proposal=NULL,owner=NULL,customer_confirmed=false,version=version+1,locale=$3
      WHERE tenant=$1 AND (id=$2 OR contact_ref=$4)`,
       [c.tenant, c.id, c.locale, c.contact_ref],
     )
@@ -330,7 +348,21 @@ export function turn(id: string, text: string, send: typeof fetch = fetch, mode?
         return optOut(db, c, text, send)
       }
       if (c.state === 'writing') return resume(db, c, send)
-      if (c.state === 'done' || c.state === 'review') {
+      if (c.owner || c.state === 'review') {
+        return transaction(db, async () => {
+          const uncertain =
+            !c.owner &&
+            (
+              await db.query("SELECT 1 FROM ndr.actions WHERE conversation=$1 AND state='review'", [
+                id,
+              ])
+            ).rowCount
+          await capture(db, c, text)
+          if (uncertain) return { messages: [{ text: say(c.locale, 'review') }] }
+          return silent
+        })
+      }
+      if (c.state === 'done') {
         const {
           rows: [last],
         } = await db.query(
@@ -350,9 +382,16 @@ export function turn(id: string, text: string, send: typeof fetch = fetch, mode?
           ready: c.state === 'confirm',
         },
         text,
-        (pin) => tms.serviceable(pin),
+        (pin) => validatePin(db, c, tms, pin),
       )
       const result = await transaction(db, async () => {
+        // A claim can preempt a slow lookup. Check again before committing any bot output.
+        const current = await forUpdate(db, id)
+        if (current.owner || current.version !== c.version) {
+          await capture(db, current, text)
+          return silent
+        }
+        await cancelTimers(db, id)
         await message(db, id, 'customer', text)
         await db.query('UPDATE ndr.conversations SET locale=$1 WHERE id=$2', [c.locale, id])
         if (next.write) {
@@ -374,6 +413,7 @@ export function turn(id: string, text: string, send: typeof fetch = fetch, mode?
           'UPDATE ndr.conversations SET proposal=$1,version=version+1,state=$2 WHERE id=$3',
           [proposal, state, id],
         )
+        if (c.proposal && next.draft) await event(db, id, 'proposal_revised')
         await event(db, id, next.tag, {
           kind: next.draft?.kind,
           locale: c.locale,
@@ -403,11 +443,209 @@ export async function recover(only?: string) {
     for (const { conversation: id } of rows) await serialized(db, id, (c) => resume(db, c, fetch))
   })
 }
+async function forUpdate(db: DB, id: string) {
+  await db.query('SELECT id FROM ndr.conversations WHERE id=$1 FOR UPDATE', [id])
+  return load(db, id)
+}
+async function cancelTimers(db: DB, id: string) {
+  await db.query("DELETE FROM ndr.jobs WHERE conversation=$1 AND kind IN ('reminder','handoff')", [
+    id,
+  ])
+}
+async function validatePin(db: DB, c: Case, tms: Tms, pin: string) {
+  try {
+    const ok = await tms.serviceable(pin)
+    await event(db, c.id, ok ? 'pin_accepted' : 'pin_rejected')
+    return ok
+  } catch (e) {
+    await event(db, c.id, 'pin_unavailable')
+    throw e
+  }
+}
+async function capture(db: DB, c: Case, text: string) {
+  await cancelTimers(db, c.id)
+  await message(db, c.id, 'customer', text)
+  // Only a direct customer confirmation of an outstanding desk proposal counts.
+  const approved = !!c.owner && c.state === 'confirm' && positive(text) && complete(unpack(c))
+  await db.query(
+    `UPDATE ndr.conversations SET customer_confirmed=$2,locale=$3,
+     state=CASE WHEN state='confirm' AND NOT $2 THEN 'open' ELSE state END,
+     proposal=CASE WHEN $2 THEN proposal ELSE NULL END,version=version+1 WHERE id=$1`,
+    [c.id, approved, language(text, c.locale)],
+  )
+  if (approved) await event(db, c.id, 'customer_confirmed', { actor: 'customer' })
+}
+
+export async function processDue(now = new Date(), only?: string) {
+  await withClient(async (db) => {
+    const { rows } = await db.query(
+      `SELECT conversation FROM ndr.jobs WHERE kind IN ('reminder','handoff')
+      AND due_at<=$1 AND ($2::uuid IS NULL OR conversation=$2)
+      GROUP BY conversation ORDER BY min(due_at) LIMIT 100`,
+      [now, only ?? null],
+    )
+    for (const { conversation: id } of rows) {
+      await serialized(db, id, () =>
+        transaction(db, async () => {
+          const c = await forUpdate(db, id)
+          const due = await db.query(
+            `SELECT kind FROM ndr.jobs WHERE conversation=$1 AND due_at<=$2
+          AND kind IN ('reminder','handoff') ORDER BY due_at DESC LIMIT 1 FOR UPDATE`,
+            [id, now],
+          )
+          if (!due.rowCount) return
+          if (
+            c.owner ||
+            c.state !== 'open' ||
+            (await suppressed(db, c)) ||
+            (
+              await db.query(
+                "SELECT 1 FROM ndr.messages WHERE conversation=$1 AND actor='customer' LIMIT 1",
+                [id],
+              )
+            ).rowCount
+          ) {
+            await cancelTimers(db, id)
+            return
+          }
+          if (due.rows[0].kind === 'handoff') {
+            await cancelTimers(db, id)
+            await db.query("UPDATE ndr.conversations SET state='review' WHERE id=$1", [id])
+            await desk(db, id)
+            await event(db, id, 'handoff')
+          } else {
+            await db.query("DELETE FROM ndr.jobs WHERE conversation=$1 AND kind='reminder'", [id])
+            await event(db, id, 'reminder')
+            await message(db, id, 'agent', say(c.locale, 'reminder'))
+          }
+        }),
+      )
+    }
+  })
+}
+
+export type DeskAction = 'claim' | 'release' | 'send' | 'propose' | 'complete'
+async function guard(db: DB, c: Case, actor: string, claim = false) {
+  if (!c.demo) throw new Failure(404, 'conversation_not_found')
+  if (
+    (claim ? !!c.owner : c.owner !== actor) ||
+    ['stopped', 'writing', 'done'].includes(c.state) ||
+    (await suppressed(db, c)) ||
+    (
+      await db.query(
+        "SELECT 1 FROM ndr.actions WHERE conversation=$1 AND state IN ('pending','review')",
+        [c.id],
+      )
+    ).rowCount
+  )
+    throw new Failure(409, 'case_locked')
+}
+export function operate(
+  id: string,
+  actor: string,
+  action: DeskAction,
+  text = '',
+  version?: number,
+) {
+  return withClient(async (db) => {
+    if (action === 'claim') {
+      // Intentionally take the row lock directly so a lookup in progress can be interrupted.
+      return transaction(db, async () => {
+        const c = await forUpdate(db, id)
+        await guard(db, c, actor, true)
+        await db.query(
+          `UPDATE ndr.conversations SET owner=$2,state='open',proposal=NULL,
+          customer_confirmed=false,version=version+1 WHERE id=$1`,
+          [id, actor],
+        )
+        await db.query('DELETE FROM ndr.jobs WHERE conversation=$1', [id])
+        await event(db, id, 'claimed', { actor })
+      })
+    }
+    return serialized(db, id, async (c) => {
+      await guard(db, c, actor)
+      if (c.version !== version) throw new Failure(409, 'refresh_case')
+      const tms = new Tms(db, unseal(c.credential))
+      let proposal: Choice | undefined
+      if (action === 'propose' || action === 'complete') {
+        if (action === 'complete' && !c.customer_confirmed)
+          throw new Failure(409, 'confirmation_required')
+        const result = await decide(
+          {
+            lang: c.locale,
+            reason: c.reason,
+            city: c.city_cipher ? unseal(c.city_cipher) : undefined,
+            draft: action === 'complete' ? unpack(c) : undefined,
+            ready: action === 'complete',
+          },
+          action === 'complete' ? 'yes' : text,
+          (pin) => validatePin(db, c, tms, pin),
+        )
+        proposal =
+          action === 'complete' ? result.write : complete(result.draft) ? result.draft : undefined
+        if (!proposal) throw new Failure(422, result.tag)
+      }
+      const pending = await transaction(db, async () => {
+        const latest = await forUpdate(db, id)
+        await guard(db, latest, actor)
+        if (latest.version !== version) throw new Failure(409, 'refresh_case')
+        if (action === 'complete' && proposal) {
+          await event(db, id, 'operator_completed', { actor })
+          const a = await enqueue(db, c, proposal)
+          await db.query(
+            "UPDATE ndr.conversations SET state='writing',customer_confirmed=false WHERE id=$1",
+            [id],
+          )
+          return a
+        }
+        if (action === 'release') {
+          await db.query('UPDATE ndr.conversations SET owner=NULL WHERE id=$1', [id])
+          await event(db, id, 'released', { actor })
+        } else if (action === 'propose' && proposal) {
+          await event(db, id, 'operator_proposal', { actor, kind: proposal.kind })
+          await message(db, id, actor, summary(c.locale, proposal))
+        } else if (action === 'send') {
+          if (
+            !text.trim() ||
+            text.length > 1000 ||
+            stop(text) ||
+            ['abuse', 'policy'].includes(intent(text)) ||
+            /https?:|www\.|otp|password|guarantee|money back|no charge|complimentary/i.test(text)
+          )
+            throw new Failure(422, 'unsafe_message')
+          await message(db, id, actor, text)
+        } else throw new Failure(400, 'invalid_action')
+        await db.query(
+          `UPDATE ndr.conversations SET proposal=$2,state=$3,version=version+1,customer_confirmed=false WHERE id=$1`,
+          [
+            id,
+            proposal ? { sealed: seal(JSON.stringify(proposal)) } : null,
+            proposal ? 'confirm' : 'open',
+          ],
+        )
+      })
+      if (pending) await execute(db, c, pending, fetch)
+    })
+  })
+}
+export async function history(db: DB, id: string) {
+  const { rows } = await db.query(
+    'SELECT actor,body,created_at AS at FROM ndr.messages WHERE conversation=$1 ORDER BY id',
+    [id],
+  )
+  return rows.map(({ actor, body, at }) => ({ actor, text: unseal(body), at }))
+}
 export function demoState(id: string) {
   return withClient(async (db) => {
     const c = await load(db, id)
     if (!c.demo) throw new Failure(404, 'conversation_not_found')
     const draft = unpack(c)
-    return { locale: c.locale, state: c.state, kind: draft?.kind ?? null }
+    return {
+      locale: c.locale,
+      state: c.state,
+      kind: draft?.kind ?? null,
+      human: !!c.owner || c.state === 'review',
+      reason: c.reason,
+    }
   })
 }

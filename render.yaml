@@ -23,6 +23,10 @@ services:
         value: "true"
       - key: RECOVER_IN_WEB
         value: "true"
+      - key: POLL_DEMO
+        value: "true"
+      - key: OPS_KEY_HASHES
+        sync: false
 databases:
   - name: dellivery-rescue-db
     plan: free

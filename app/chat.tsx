@@ -25,7 +25,7 @@ import {
   type Reason,
   type Phrase,
 } from '../lib/copy'
-type Line = { text: string; mine?: boolean }
+type Line = { text: string; mine?: boolean; desk?: boolean }
 type Props = { dates: string[]; today: string }
 const titles = [
   'We missed you',
@@ -49,13 +49,15 @@ export default function Chat({ dates, today }: Props) {
   const [input, setInput] = useState('')
   const [lines, setLines] = useState<Line[]>([])
   const [id, setId] = useState('')
+  const [human, setHuman] = useState(false)
+  const [syncError, setSyncError] = useState(false)
   const [busy, setBusy] = useState(false)
   const [retry, setRetry] = useState('')
   const [changing, setChanging] = useState(false)
   const history = useRef<HTMLDivElement>(null)
   const t = (key: Phrase) => say(lang, key)
   const done = state === 'done'
-  const closed = done || state === 'stopped' || state === 'review'
+  const closed = done || state === 'stopped'
   const confirming = state === 'confirm'
   const schedule =
     kind === 'partial' || kind === 'reattempt' || (!kind && reasons.indexOf(reason) < 2)
@@ -65,8 +67,53 @@ export default function Chat({ dates, today }: Props) {
   useEffect(() => {
     const el = history.current
     if (el) el.scrollTop = lines.length ? el.scrollHeight : 0
-  }, [lines, busy, changing, retry])
+  }, [lines.length, busy, changing, retry])
+  useEffect(() => {
+    const selected = location.hash.match(/^#chat=([0-9a-f-]{36})$/i)?.[1]
+    if (selected) setId(selected)
+  }, [])
+  useEffect(() => {
+    if (!id || busy || closed) return
+    let live = true
+    let timer: ReturnType<typeof setTimeout>
+    async function sync() {
+      try {
+        const res = await fetch('/api/chat/history', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id }),
+        })
+        if (!res.ok) throw Error()
+        const { ui, messages } = await res.json()
+        if (!live) return
+        setLines(
+          messages.map((m: { text: string; actor: string }) => ({
+            text: m.text,
+            mine: m.actor === 'customer',
+            desk: m.actor.startsWith('Desk '),
+          })),
+        )
+        setHuman(ui.human)
+        setState(ui.state)
+        setReason(ui.reason)
+        setKind(ui.kind ?? '')
+        setLang(ui.locale)
+        setSyncError(false)
+      } catch {
+        if (live) setSyncError(true)
+      }
+      if (live) timer = setTimeout(sync, 3000)
+    }
+    void sync()
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [id, busy, closed])
   function reset(next: Reason) {
+    window.history.replaceState(null, '', location.pathname)
+    setHuman(false)
+    setSyncError(false)
     setReason(next)
     setLines([])
     setState('open')
@@ -76,8 +123,8 @@ export default function Chat({ dates, today }: Props) {
     setRetry('')
     setInput('')
   }
-  async function send(text: string) {
-    if (!text.trim() || busy || closed) return
+  async function send(text: string, begin = false) {
+    if ((!text.trim() && !begin) || busy || closed) return
     setBusy(true)
     setRetry('')
     setInput('')
@@ -98,6 +145,7 @@ export default function Chat({ dates, today }: Props) {
         current = data.conversation_id
         setId(current)
         setLines(data.messages)
+        if (begin) return
         if (!data.messages.length || data.ui.state !== 'open') {
           setState(data.ui.state)
           return
@@ -105,11 +153,13 @@ export default function Chat({ dates, today }: Props) {
       }
       const { messages, ui } = await post('/' + current, { text })
       setState(ui.state)
+      setHuman(ui.human)
       setLang(ui.locale)
       setKind(ui.kind ?? '')
       setLines((prev) => [...prev, { text, mine: true }, ...messages])
     } catch {
-      setRetry(text)
+      if (begin) setSyncError(true)
+      else setRetry(text)
     } finally {
       setBusy(false)
     }
@@ -142,7 +192,7 @@ export default function Chat({ dates, today }: Props) {
             </select>
             <select
               aria-label="Chat language"
-              disabled={busy || !!retry}
+              disabled={busy || !!retry || human}
               value={lang}
               onChange={(e) => {
                 const next = e.target.value as Language
@@ -204,6 +254,15 @@ export default function Chat({ dates, today }: Props) {
                     : 'Customer response'}
               </li>
             </ol>
+            {!id && (
+              <button className="begin-demo" disabled={busy} onClick={() => send('', true)}>
+                Start without replying
+              </button>
+            )}
+            {id && <small className="demo-info">Chat · {id.slice(-6).toUpperCase()}</small>}
+            <a className="desk-access" href="/ops" target="_blank" rel="noreferrer">
+              Operations desk <ArrowRight size={14} />
+            </a>
           </div>
         </aside>
         <section className="chat">
@@ -215,7 +274,7 @@ export default function Chat({ dates, today }: Props) {
               <h2>
                 Dellivery Support <BadgeCheck size={17} />
               </h2>
-              <small>Delivery assistant</small>
+              <small>{human ? 'Delivery desk' : 'Delivery assistant'}</small>
             </div>
             <button
               type="button"
@@ -235,8 +294,14 @@ export default function Chat({ dates, today }: Props) {
             lang={lang === 'hinglish' ? 'hi-Latn' : lang}
           >
             <div className="day">{t('today')}</div>
+            {syncError && (
+              <div className="bubble error">
+                Couldn’t refresh this chat. Try again or start a new chat.
+              </div>
+            )}
             {historyLines.map((l, i) => (
               <div key={i} className={l.mine ? 'bubble mine' : 'bubble'}>
+                {l.desk && <strong className="operator-label">Delivery desk</strong>}
                 {l.text}
                 {l.mine && <CheckCheck size={15} />}
               </div>
@@ -247,7 +312,7 @@ export default function Chat({ dates, today }: Props) {
                 We couldn’t verify that message. <button onClick={() => send(retry)}>Retry</button>
               </div>
             )}
-            {interactive && (!confirming || changing) && !schedule && (
+            {!human && interactive && (!confirming || changing) && !schedule && (
               <div className="quick">
                 {reason === 'ADDRESS_ISSUE' || kind === 'collect' ? (
                   <button onClick={() => send(t('addressExample'))}>{t('sample')}</button>
@@ -263,7 +328,7 @@ export default function Chat({ dates, today }: Props) {
                 )}
               </div>
             )}
-            {interactive && (!confirming || changing) && schedule && (
+            {!human && interactive && (!confirming || changing) && schedule && (
               <div className="picker">
                 <h3>{t('chooseDay')}</h3>
                 <div className="choices">
@@ -307,14 +372,16 @@ export default function Chat({ dates, today }: Props) {
                   {t('yes')}
                 </button>
                 <button onClick={() => send(t('no'))}>{t('no')}</button>
-                {schedule && <button onClick={() => setChanging(true)}>{t('change')}</button>}
+                {!human && schedule && (
+                  <button onClick={() => setChanging(true)}>{t('change')}</button>
+                )}
               </div>
             )}
           </div>
           {closed ? (
             <footer>
               <CheckCheck />
-              {state === 'review' ? 'Pending verification' : t('done')}
+              {t('done')}
             </footer>
           ) : (
             <form
