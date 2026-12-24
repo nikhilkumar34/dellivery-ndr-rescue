@@ -1,5 +1,19 @@
 # Phase 6 · Release checks
 
+## Evidence from 24 December 2026
+
+[Application revision 5e63d5a](https://github.com/nikhilkumar34/dellivery-ndr-rescue/commit/5e63d5ac441d5952e260b431a3ec0c036939136c) passed [CI](https://github.com/nikhilkumar34/dellivery-ndr-rescue/actions/runs/51575706134). All 78 local tests ran. The separate private replay passed 300 cases with 130 distinct turn sequences, 224 expected writes and zero forbidden writes.
+
+| Environment | Observed |
+|---|---|
+| Render and sandbox | Punctuated opt-out suppressed a follow-up. A date correction cleared the slot without a payment link. A corrected unit and PIN produced the expected street, landmark, city and PIN in the TMS. |
+| Render desk and customer chat | A test operator claimed and released a case. The three reported financial promises were blocked. The approved reply, action receipt, opt-out after booking, brand differences, in-browser call states and queue search passed. The Stop messages button was also exercised in a browser. |
+| Hosted evaluator | One booking after two confirmations, unchanged control tenant, Sunday rejection, Hindi address, Hinglish booking, Tamil return and no writes for abuse or financial requests. |
+| Local client with real sandbox | Advanced timer sweeps produced one delayed reminder and a handoff. After three simulated 503s the operator checked the missing receipt, then retried with the original key. One booking was recorded. Dropping a successful response also yielded one booking. |
+| Isolated PostgreSQL tests | Cross-tenant isolation for a repeated AWB, multiple reports per shipment, concurrent timer sweeps, external opt-out, stale reminders and changed instructions during review. |
+
+No outage was forced on Render. A real phone call and the calendar-day Sunday rehearsal are separate checks.
+
 ## Customer conversations
 
 - After a proposed booking, send `STOP, please`. The TMS should show one opt-out. Further turns receive no reply. A completed chat also has a localized stop button.
@@ -31,6 +45,13 @@ For the failure rehearsal, run the following cases in isolation. They simulate p
 
 ```sh
 node --env-file=.env --import tsx --test --test-name-pattern="operator reconciliation|delayed wake|late wake|shipment history" tests/phase3.test.mjs
+```
+
+To repeat the local-client checks with the real sandbox and a migrated development database, use the following commands. The first creates a disposable schema and tenant. The second uses a dedicated development sandbox key. Both create synthetic bookings.
+
+```sh
+node --env-file=.env --import tsx scripts/phase6-recovery.mjs
+node --env-file=.env --import tsx scripts/live-check.mjs
 ```
 
 The [release guide](release.md) includes the real Sunday check. The [walkthrough](walkthrough.md) covers the incident response, scope choices and first-week metrics.

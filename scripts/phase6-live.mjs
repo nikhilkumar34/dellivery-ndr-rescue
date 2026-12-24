@@ -19,7 +19,7 @@ async function request(url, body, headers = {}, status = 200) {
       redirect: 'error',
       signal: AbortSignal.timeout(100000),
     })
-    if (r.status === status) {
+    if (status === 200 ? r.ok : r.status === status) {
       if (url === base + '/api/ops' && body.action === 'login')
         cookie = r.headers.get('set-cookie').split(';')[0]
       return r.json()
