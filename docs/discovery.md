@@ -33,7 +33,7 @@ The desk needs the attempt number because 1,015 records already describe a secon
 3. Read back the exact change. After confirmation, write once and verify the TMS result. If the reply is lost, check the shipment and reuse the same action key. Route uncertainty to the desk. Record each step on the shipment timeline.
 4. Send one reminder after silence, then hand off. End abuse politely. On STOP, suppress outreach immediately and register the opt-out. Mask personal details before model calls and logging.
 
-**Outside the pilot** are production messaging, outbound calls, routing, payment collection and refund decisions. The TMS sends payment links. The agent cannot promise refunds, discounts or free delivery.
+**Outside the pilot** are production messaging, unrestricted phone outreach, routing, payment collection and refund decisions. The TMS sends payment links. The agent cannot promise refunds, discounts or free delivery. The [voice pilot](voice.md) offers an opt-in call as the single reminder.
 
 ## How we will judge the first four weeks
 

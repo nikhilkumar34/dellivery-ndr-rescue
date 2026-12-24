@@ -79,15 +79,15 @@ export class Tms {
   ) {
     this.tenant = tenantId(key)
   }
+  synthetic(r: Report) {
+    return (
+      new URL(root()).origin === sandbox && r.awb.startsWith('DLVS') && r.ndr_id.startsWith('NDRS')
+    )
+  }
   contactRef(r: Report) {
     // The pilot generator assigns one shared placeholder phone to unrelated
     // synthetic customers. Its shipment ID identifies that simulated customer.
-    if (
-      new URL(root()).origin === sandbox &&
-      r.awb.startsWith('DLVS') &&
-      r.ndr_id.startsWith('NDRS')
-    )
-      return tenantId('sandbox-contact:' + this.tenant + ':' + r.awb)
+    if (this.synthetic(r)) return tenantId('sandbox-contact:' + this.tenant + ':' + r.awb)
     const phone = r.customer?.phone?.replace(/\D/g, '').slice(-10)
     return phone ? tenantId('contact:' + this.tenant + ':' + phone) : null
   }

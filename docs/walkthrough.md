@@ -38,6 +38,8 @@ node --env-file=.env --import tsx --test --test-name-pattern="TMS write outage|l
 
 ## 12–15 minutes · Give control to an operator
 
+For the [voice demo](voice.md), select **Try a voice reminder** and wait without typing. Open the desk while you wait. Answer the incoming browser call, listen to the localized reminder and show the call events. The customer still needs to choose and confirm changes in chat. The separate telephone integration remains disabled on the free deployment.
+
 Start a fresh silent chat. Search the code on the desk, take over and send “I can help arrange another attempt.” Reply from the customer tab. Show that automation stays quiet. Send `STOP` and show the stopped state and disabled sending. Explain that local suppression survives upstream failure. Without a response the normal policy is one reminder at 30 minutes and desk handoff at 60 minutes.
 
 Explain the scope choices. Polling works with the supplied API and handles paginated backlog. Web chat makes the full journey accessible from a link. Local classification and explicit consent rules make decisions inspectable within five days. The trade-offs are slower intake, sensitivity to unfamiliar phrasing and no production WhatsApp delivery receipts.

@@ -42,6 +42,6 @@ See [Phase 1](phase-1.md) for scheduling and recovery, [Phase 2](phase-2.md) for
 |---|---|---|
 | G1 | Phase 4. Replay 300 conversations with a Tuesday reference clock, withholding gold answers from the agent. | Report action and field accuracy by language and reason, plus results for 130 distinct turn sequences. Check all 11 rejected PIN cases. Divide total operating cost by distinct provisional rescues, reporting N/A if none. |
 | G2 | If built, vary language, tone and allowed actions between two brands. | Side-by-side traces show distinct policies with common safety rules. |
-| Bonus · up to 30 | Run M3.3 live in Devanagari Hindi and Tamil script. | Show actual serviceability lookup, rejected PIN, corrected address and native-script replies. Voice is excluded from the current one-reminder policy. |
+| Bonus · up to 30 | Run M3.3 live in Devanagari Hindi and Tamil script. Try the [voice reminder](voice.md) on a silent chat. | Show serviceability lookup, rejected PIN, corrected address and native-script replies. Answer a browser call and inspect its timeline. Verify a reply before the deadline prevents the call. |
 
 **Release blockers** include duplicate or unconfirmed actions, cross-tenant access, exposed personal data, outreach after opt-out, false success, broken takeover or unreachable evaluation routes.

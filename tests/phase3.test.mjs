@@ -1,10 +1,11 @@
-import test, { before, after } from 'node:test'
+import test, { before, beforeEach, after } from 'node:test'
 import { randomUUID, createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { isolatedSchema } from './helpers/schema.mjs'
 import assert from 'node:assert/strict'
 import { pool, withClient, unseal } from '../lib/db.ts'
-import { operate, start, turn, processDue } from '../lib/chat.ts'
+import { operate, start, turn, processDue, demoState, voiceAction, demoKey } from '../lib/chat.ts'
+import { handle } from '../lib/http.ts'
 import { metrics, board, detail } from '../lib/board.ts'
 import { handleDesk } from '../lib/ops.ts'
 import { outreach, poll } from '../lib/poll.ts'
@@ -21,6 +22,10 @@ const date = [1, 2, 3].map((i) => day(i)).find((d) => allowed(d))
 let finish
 before(async () => {
   if (process.env.DATABASE_URL) finish = await isolatedSchema()
+})
+beforeEach(async () => {
+  // Each test has a new fake TMS. Isolate its contact suppression and request budget too.
+  if (finish) await pool.query('TRUNCATE ndr.requests, ndr.tenants, ndr.opt_outs CASCADE')
 })
 after(async () => {
   await finish?.()
@@ -48,6 +53,7 @@ function mock(t) {
   t.mock.method(globalThis, 'fetch', async (url, o) => {
     const u = new URL(url)
     const path = u.pathname.split('/').at(-1)
+    if (u.hostname === 'api.twilio.com') return hooks.twilio(path, o)
     if (path === 'ndr') {
       if (o.method === 'POST') {
         const b = JSON.parse(o.body)
@@ -72,13 +78,169 @@ function mock(t) {
     }
     return Response.json(s)
   })
-  return { create, writes, hooks }
+  return { create, writes, hooks, records }
 }
 const get = (id) => withClient((db) => detail(db, id))
 const act = async (id, action, text, actor = 'Desk 1') =>
   operate(id, actor, action, text, (await get(id)).version)
 const fresh = async () => (await start()).conversation_id
 const later = (m) => new Date(Date.now() + m * 60000)
+
+const voiceDemo = async () =>
+  (
+    await start(undefined, {
+      voice: true,
+      language: 'ta',
+      reason: 'CUSTOMER_NOT_REACHABLE',
+    })
+  ).conversation_id
+const voiceEvents = async (id) =>
+  (await get(id)).events
+    .map((ev) => ev.event)
+    .filter((e) => e.startsWith('voice_'))
+    .reverse()
+
+dbTest('browser reminder is exclusive, single-answer, and leaves scheduling to chat', async (t) => {
+  const { writes } = mock(t)
+  const id = await voiceDemo()
+  const request = (voiceAction) =>
+    handle(
+      new Request('https://example.invalid', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voiceAction }),
+      }),
+      'demo',
+      id,
+    )
+  assert.equal((await request('answer')).status, 409)
+  await Promise.all([processDue(later(1), id), processDue(later(1), id)])
+  assert.equal((await demoState(id)).voice, 'ringing')
+  const answers = await Promise.all([request('answer'), request('answer')])
+  assert.deepEqual(answers.map((a) => a.status).sort(), [200, 409])
+  assert.equal((await request('end')).status, 200)
+  await processDue(later(31), id)
+  assert.equal((await get(id)).messages.length, 1)
+  assert.deepEqual(await voiceEvents(id), [
+    'voice_scheduled',
+    'voice_ringing',
+    'voice_answered',
+    'voice_completed',
+  ])
+  assert.deepEqual(writes, [])
+  await turn(id, date + ' evening')
+  assert.equal((await get(id)).state, 'confirm')
+})
+
+dbTest(
+  'voice reminder respects replies, cancellation, takeover, STOP and late wake-up',
+  async (t) => {
+    mock(t)
+    for (const action of ['cancel', 'reply', 'takeover', 'stop', 'late']) {
+      const id = await voiceDemo()
+      if (action === 'cancel') await voiceAction(id, 'cancel')
+      if (action === 'reply') await turn(id, 'hello')
+      if (action === 'takeover') await act(id, 'claim')
+      if (action === 'stop') await turn(id, 'STOP')
+      await processDue(later(action === 'late' ? 61 : 1), id)
+      assert.deepEqual(await voiceEvents(id), ['voice_scheduled', 'voice_canceled'])
+      await assert.rejects(voiceAction(id, 'answer'))
+    }
+  },
+)
+
+dbTest('ring timeout and decline cannot ring again, silence goes to desk', async (t) => {
+  mock(t)
+  for (const action of ['missed', 'declined', 'canceled']) {
+    const id = await voiceDemo()
+    await processDue(later(1), id)
+    if (action === 'declined') await voiceAction(id, 'decline')
+    if (action === 'canceled') await turn(id, 'STOP')
+    await processDue(later(2), id)
+    await processDue(later(65), id)
+    assert.deepEqual(await voiceEvents(id), ['voice_scheduled', 'voice_ringing', 'voice_' + action])
+    assert.equal((await get(id)).state, action === 'canceled' ? 'stopped' : 'review')
+  }
+})
+
+async function phoneCase(t, polled = true) {
+  const { hooks, create, records } = mock(t)
+  await withClient(demoKey)
+  const report = create('COD_NOT_READY', 'hi')
+  const phone = '+12025550101'
+  report.customer.phone = phone
+  const sid = 'CA' + '2'.repeat(32)
+  const env = {
+    ENABLE_PHONE_CALLS: 'true',
+    VOICE_CONSENTED_AWB: report.awb,
+    VOICE_CONSENTED_TO: phone,
+    TWILIO_ACCOUNT_SID: 'AC' + '1'.repeat(32),
+    TWILIO_AUTH_TOKEN: 'synthetic',
+    TWILIO_FROM: '+12025550102',
+    VOICE_PUBLIC_ORIGIN: 'https://example.invalid',
+  }
+  const previous = { ...process.env }
+  Object.assign(process.env, env)
+  t.after(() => {
+    for (const k of Object.keys(env)) {
+      if (previous[k] === undefined) delete process.env[k]
+      else process.env[k] = previous[k]
+    }
+  })
+  const requests = []
+  hooks.twilio = (path, o) => {
+    requests.push({ path, method: o.method, body: Object.fromEntries(o.body ?? []) })
+    if (hooks.lost) throw Error('connection reset')
+    return Response.json({ sid, status: o.body?.get('Status') || hooks.status || 'queued' })
+  }
+  const { conversation_id: id } = await start({ key, awb: report.awb, polled })
+  return { id, hooks, requests, phone, sid, shipment: records.get(report.awb).shipment }
+}
+
+dbTest(
+  'consented phone call dials once, plays localized audio, and cancels remotely on STOP',
+  async (t) => {
+    const { id, requests, phone, sid, hooks } = await phoneCase(t)
+    await Promise.all([processDue(later(31), id), processDue(later(31), id)])
+    const dials = requests.filter((r) => r.path === 'Calls.json')
+    assert.equal(dials.length, 1)
+    assert.equal(dials[0].body.To, phone)
+    assert.match(dials[0].body.Twiml, /\/voice\/hi\.mp3/)
+    assert.equal((await get(id)).messages.length, 1)
+    await assert.rejects(voiceAction(id, 'answer'))
+    hooks.status = 'ringing'
+    await turn(id, 'STOP')
+    await processDue(later(32), id)
+    assert.equal(requests.at(-1).body.Status, 'canceled')
+    assert.ok((await voiceEvents(id)).includes('voice_canceled'))
+    const timeline = JSON.stringify((await get(id)).events)
+    assert.ok(!timeline.includes(phone) && !timeline.includes(sid))
+  },
+)
+
+dbTest('uncertain phone submission is recorded and never redialed', async (t) => {
+  const { id, requests, hooks } = await phoneCase(t)
+  hooks.lost = true
+  for (const minute of [31, 32, 61]) await processDue(later(minute), id)
+  assert.equal(requests.length, 1)
+  assert.equal((await voiceEvents(id)).at(-1), 'voice_unknown')
+  assert.equal((await get(id)).state, 'review')
+})
+
+dbTest('same key and AWB on an evaluator start cannot dial the pilot phone', async (t) => {
+  const { id, requests } = await phoneCase(t, false)
+  await processDue(later(31), id)
+  assert.equal(requests.length, 0)
+  assert.equal((await get(id)).messages.length, 2)
+})
+
+dbTest('upstream opt-out during silence suppresses the phone reminder', async (t) => {
+  const { id, requests, shipment } = await phoneCase(t)
+  shipment.opted_out = true
+  await processDue(later(31), id)
+  assert.equal(requests.length, 0)
+  assert.equal((await voiceEvents(id)).at(-1), 'voice_canceled')
+})
 
 if (process.env.REPLAY_SILENT === 'true') {
   dbTest('21 no-reply samples receive one localized reminder and a desk handoff', async (t) => {

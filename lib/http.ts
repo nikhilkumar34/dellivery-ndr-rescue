@@ -1,4 +1,4 @@
-import { demoState, start, turn } from './chat'
+import { demoState, start, turn, voiceAction } from './chat'
 import { locale, reasons } from './copy'
 import { Failure } from './db'
 
@@ -14,19 +14,24 @@ export async function handle(req: Request, mode: 'eval' | 'demo', id?: string) {
     if (raw.length > 4096) throw new Failure(413, 'too_large')
     const data = JSON.parse(raw)
     if (id !== undefined) {
-      if (
-        !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id) ||
-        typeof data?.text !== 'string' ||
-        !data.text.trim() ||
-        data.text.length > 1000
-      )
+      if (!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id))
+        throw new Failure(400, 'invalid_message')
+      if (mode === 'demo' && typeof data?.voiceAction === 'string' && !('text' in data)) {
+        await voiceAction(id, data.voiceAction)
+        return respond({ messages: [], ui: await demoState(id) })
+      }
+      if (typeof data?.text !== 'string' || !data.text.trim() || data.text.length > 1000)
         throw new Failure(400, 'invalid_message')
       const result = await turn(id, data.text.trim(), fetch, mode)
       return respond(mode === 'demo' ? { ...result, ui: await demoState(id) } : result)
     }
     if (mode === 'demo') {
       const reason = reasons.find((r) => r === data?.reason) ?? reasons[0]
-      const result = await start(undefined, { reason, language: locale(data?.language) })
+      const result = await start(undefined, {
+        reason,
+        language: locale(data?.language),
+        voice: data?.voice === true,
+      })
       return respond({ ...result, ui: await demoState(result.conversation_id) })
     }
     if (

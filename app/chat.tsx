@@ -9,6 +9,7 @@ import {
   LockKeyhole,
   Moon,
   Package,
+  PhoneCall,
   RotateCcw,
   Send,
   Sun,
@@ -25,6 +26,7 @@ import {
   type Reason,
   type Phrase,
 } from '../lib/copy'
+import VoiceReminder from './voice-reminder'
 type Line = { text: string; mine?: boolean; desk?: boolean }
 type Props = { dates: string[]; today: string }
 const titles = [
@@ -49,6 +51,7 @@ export default function Chat({ dates, today }: Props) {
   const [input, setInput] = useState('')
   const [lines, setLines] = useState<Line[]>([])
   const [id, setId] = useState('')
+  const [voice, setVoice] = useState('')
   const [human, setHuman] = useState(false)
   const [syncError, setSyncError] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -94,6 +97,7 @@ export default function Chat({ dates, today }: Props) {
           })),
         )
         setHuman(ui.human)
+        setVoice(ui.voice ?? '')
         setState(ui.state)
         setReason(ui.reason)
         setKind(ui.kind ?? '')
@@ -118,14 +122,16 @@ export default function Chat({ dates, today }: Props) {
     setLines([])
     setState('open')
     setId('')
+    setVoice('')
     setKind('')
     setChanging(false)
     setRetry('')
     setInput('')
   }
-  async function send(text: string, begin = false) {
+  async function send(text: string, begin = false, call = false) {
     if ((!text.trim() && !begin) || busy || closed) return
     setBusy(true)
+    setVoice('')
     setRetry('')
     setInput('')
     setChanging(false)
@@ -141,10 +147,11 @@ export default function Chat({ dates, today }: Props) {
     try {
       let current = id
       if (!current) {
-        const data = await post('', { reason, language: lang })
+        const data = await post('', { reason, language: lang, voice: call })
         current = data.conversation_id
         setId(current)
         setLines(data.messages)
+        setVoice(data.ui.voice ?? '')
         if (begin) return
         if (!data.messages.length || data.ui.state !== 'open') {
           setState(data.ui.state)
@@ -154,6 +161,7 @@ export default function Chat({ dates, today }: Props) {
       const { messages, ui } = await post('/' + current, { text })
       setState(ui.state)
       setHuman(ui.human)
+      setVoice(ui.voice ?? '')
       setLang(ui.locale)
       setKind(ui.kind ?? '')
       setLines((prev) => [...prev, { text, mine: true }, ...messages])
@@ -255,9 +263,21 @@ export default function Chat({ dates, today }: Props) {
               </li>
             </ol>
             {!id && (
-              <button className="begin-demo" disabled={busy} onClick={() => send('', true)}>
-                Start without replying
-              </button>
+              <>
+                <button className="begin-demo" disabled={busy} onClick={() => send('', true)}>
+                  Start without replying
+                </button>
+                <button
+                  className="start-voice"
+                  disabled={busy}
+                  onClick={() => send('', true, true)}
+                >
+                  <PhoneCall size={16} /> Try a voice reminder
+                </button>
+                <small className="voice-hint">
+                  One in-chat call after 12–30 seconds of silence.
+                </small>
+              </>
             )}
             {id && <small className="demo-info">Chat · {id.slice(-6).toUpperCase()}</small>}
             <a className="desk-access" href="/ops" target="_blank" rel="noreferrer">
@@ -287,6 +307,18 @@ export default function Chat({ dates, today }: Props) {
               New chat
             </button>
           </header>
+          {id && voice && !closed && !human && (
+            <VoiceReminder
+              key={id}
+              id={id}
+              status={voice}
+              language={lang}
+              onStop={() => void send('STOP')}
+              onChange={setVoice}
+              busy={busy}
+              setBusy={setBusy}
+            />
+          )}
           <div
             className="history"
             ref={history}

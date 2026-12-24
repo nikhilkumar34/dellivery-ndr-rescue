@@ -6,6 +6,16 @@ import { complete, decide, summary, type Choice, type Draft } from './agent'
 import { locale, opener, say, reasons, type Reason, type Language } from './copy'
 import { intent, language, stop, confirms } from './intent'
 import type { Address } from './address'
+import {
+  browserAction,
+  callFor,
+  cancelCall,
+  changeCall,
+  dial,
+  phoneConfig,
+  refreshCall,
+  scheduleCall,
+} from './voice'
 
 type Action = {
   id: string
@@ -13,7 +23,7 @@ type Action = {
   kind: Choice['kind'] | 'opt-out'
   payload: Record<string, string>
 }
-type Demo = { reason: Reason; language: Language }
+type Demo = { reason: Reason; language: Language; voice?: boolean }
 type Case = {
   owner: string | null
   customer_confirmed: boolean
@@ -75,7 +85,7 @@ export async function demoKey(db: DB) {
     return key
   })
 }
-export function start(input?: { key: string; awb: string }, demo?: Demo) {
+export function start(input?: { key: string; awb: string; polled?: boolean }, demo?: Demo) {
   return withClient(async (db) => {
     const tms = new Tms(db, input?.key ?? (await demoKey(db)))
     const r: Report = input
@@ -135,7 +145,15 @@ export function start(input?: { key: string; awb: string }, demo?: Demo) {
         const greeting = reasons.includes(r.reason_code as Reason)
           ? opener(r.reason_code as Reason, lang, !preferred)
           : say(lang, 'redirect')
-        const reminder = Number(process.env.REMINDER_AFTER_MINUTES || 30)
+        const browser = !input && demo?.voice === true
+        // The sandbox placeholder is never a destination. Only a separately
+        // enrolled tester can take its place for one designated synthetic AWB.
+        const phone =
+          input?.polled && input.key === process.env.TMS_API_KEY
+            ? phoneConfig(r.awb, r.customer?.phone ?? '', tms.synthetic(r))
+            : undefined
+        if (browser || phone) await scheduleCall(db, c.id, phone?.ref)
+        const reminder = browser ? 0.2 : Number(process.env.REMINDER_AFTER_MINUTES || 30)
         const handoff = Number(process.env.HANDOFF_AFTER_MINUTES || 60)
         if (!(reminder > 0 && handoff > reminder && Number.isFinite(handoff)))
           throw new Failure(503, 'timer_configuration')
@@ -314,11 +332,13 @@ async function optOut(db: DB, c: Case, text: string, send: typeof fetch) {
       'INSERT INTO ndr.opt_outs(tenant,awb,contact_ref) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
       [c.tenant, c.awb, c.contact_ref],
     )
-    await db.query(
+    const stopped = await db.query(
       `UPDATE ndr.conversations SET state='stopped',proposal=NULL,owner=NULL,customer_confirmed=false,version=version+1,locale=$3
-     WHERE tenant=$1 AND (id=$2 OR contact_ref=$4)`,
+     WHERE tenant=$1 AND (id=$2 OR contact_ref=$4) RETURNING id`,
       [c.tenant, c.id, c.locale, c.contact_ref],
     )
+    const ending: string[] = []
+    for (const row of stopped.rows) if (await cancelCall(db, row.id)) ending.push(row.id)
     await db.query(
       `DELETE FROM ndr.jobs j USING ndr.conversations c WHERE j.conversation=c.id AND c.tenant=$1 AND (c.id=$2 OR c.contact_ref=$3) AND j.kind<>'ops_review'`,
       [c.tenant, c.id, c.contact_ref],
@@ -327,8 +347,12 @@ async function optOut(db: DB, c: Case, text: string, send: typeof fetch) {
     c.version++
     const action = await enqueue(db, c, { kind: 'opt-out', data: {} })
     const acknowledgment = await reply(db, c.id, say(c.locale, 'stop'))
-    return { action, acknowledgment }
+    return { action, acknowledgment, ending }
   })
+  for (const id of result.ending) {
+    const affected = await load(db, id)
+    await refreshCall(db, id, affected.awb, new Date())
+  }
   await execute(db, c, result.action, send)
   return result.acknowledgment
 }
@@ -448,6 +472,7 @@ async function forUpdate(db: DB, id: string) {
   return load(db, id)
 }
 async function cancelTimers(db: DB, id: string) {
+  await cancelCall(db, id)
   await db.query("DELETE FROM ndr.jobs WHERE conversation=$1 AND kind IN ('reminder','handoff')", [
     id,
   ])
@@ -478,6 +503,19 @@ async function capture(db: DB, c: Case, text: string) {
   if (approved) await event(db, c.id, 'customer_confirmed', { actor: 'customer' })
 }
 
+export async function voiceAction(id: string, action: string) {
+  return withClient((db) =>
+    serialized(db, id, () =>
+      transaction(db, async () => {
+        const c = await forUpdate(db, id)
+        if (!c.demo || c.owner || c.state !== 'open' || (await suppressed(db, c)))
+          throw new Failure(409, 'call_unavailable')
+        await browserAction(db, id, action, new Date())
+      }),
+    ),
+  )
+}
+
 export async function processDue(now = new Date(), only?: string) {
   await withClient(async (db) => {
     const { rows } = await db.query(
@@ -487,8 +525,8 @@ export async function processDue(now = new Date(), only?: string) {
       [now, only ?? null],
     )
     for (const { conversation: id } of rows) {
-      await serialized(db, id, () =>
-        transaction(db, async () => {
+      await serialized(db, id, async () => {
+        const phone = await transaction(db, async () => {
           const c = await forUpdate(db, id)
           const due = await db.query(
             `SELECT kind FROM ndr.jobs WHERE conversation=$1 AND due_at<=$2
@@ -517,12 +555,48 @@ export async function processDue(now = new Date(), only?: string) {
             await event(db, id, 'handoff')
           } else {
             await db.query("DELETE FROM ndr.jobs WHERE conversation=$1 AND kind='reminder'", [id])
+            const call = await callFor(db, id)
+            if (call) {
+              if (call.state !== 'scheduled') return
+              if (call.channel === 'phone') {
+                await changeCall(db, id, call, 'dispatching', now, 60)
+                return c
+              }
+              await changeCall(db, id, call, 'ringing', now, 40)
+              return
+            }
             await event(db, id, 'reminder')
             await message(db, id, 'agent', say(c.locale, 'reminder'))
           }
-        }),
-      )
+        })
+        if (phone) {
+          // Recheck upstream after silence. Fail closed on a missing receipt, an
+          // external opt-out or a shipment resolved outside this application.
+          const tms = new Tms(db, unseal(phone.credential))
+          const current = await tms.shipment(phone.awb).catch(() => null)
+          if (
+            !current ||
+            current.opted_out ||
+            current.next_attempt ||
+            current.status === 'RTO_CONFIRMED' ||
+            current.payment_mode === 'PREPAID_PENDING' ||
+            current.timeline.some((e) => e.event === 'ADDRESS_UPDATED')
+          ) {
+            await transaction(db, async () => {
+              const call = await callFor(db, id)
+              if (call?.state === 'dispatching') await changeCall(db, id, call, 'canceled')
+            })
+          } else await dial(db, id, phone.awb, phone.locale)
+        }
+      })
     }
+    const expired = await db.query(
+      `SELECT conversation FROM ndr.voice_calls WHERE expires_at<=$1
+       AND ($2::uuid IS NULL OR conversation=$2) ORDER BY expires_at LIMIT 100`,
+      [now, only ?? null],
+    )
+    for (const { conversation: id } of expired.rows)
+      await serialized(db, id, (c) => refreshCall(db, id, c.awb, now))
   })
 }
 
@@ -555,6 +629,7 @@ export function operate(
       return transaction(db, async () => {
         const c = await forUpdate(db, id)
         await guard(db, c, actor, true)
+        await cancelCall(db, id)
         await db.query(
           `UPDATE ndr.conversations SET owner=$2,state='open',proposal=NULL,
           customer_confirmed=false,version=version+1 WHERE id=$1`,
@@ -642,7 +717,17 @@ export function demoState(id: string) {
     const c = await load(db, id)
     if (!c.demo) throw new Failure(404, 'conversation_not_found')
     const draft = unpack(c)
+    const {
+      rows: [call],
+    } = await db.query(
+      `SELECT CASE WHEN state='ringing' AND expires_at<=now() THEN 'missed'
+                   WHEN state='answered' AND expires_at<=now() THEN 'completed'
+                   ELSE state END AS state
+         FROM ndr.voice_calls WHERE conversation=$1 AND channel='browser'`,
+      [id],
+    )
     return {
+      voice: c.state === 'open' && !c.owner ? call?.state : undefined,
       locale: c.locale,
       state: c.state,
       kind: draft?.kind ?? null,

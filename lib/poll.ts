@@ -48,7 +48,7 @@ export async function outreach() {
     )
     for (const { awb } of rows) {
       try {
-        await start({ key, awb })
+        await start({ key, awb, polled: true })
       } catch {
         console.warn('Outreach delayed')
       }

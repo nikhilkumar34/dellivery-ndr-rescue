@@ -6,6 +6,8 @@
 
 Start with the [20-minute walkthrough](docs/walkthrough.md) for a guided demo. The [release guide](docs/release.md) covers reviewer access, architecture, environment settings, live evidence, Sunday verification and rollback.
 
+**Try a voice reminder** on a new chat and keep the tab open without replying for 12–30 seconds. Answer the incoming in-browser call to hear a recorded reminder in your chosen language. Decline or send **STOP** at any time during the call. This replaces the single text reminder. [Voice setup and testing](docs/voice.md) covers the separate Twilio phone adapter, disabled by default.
+
 Try **Address issue** with the sample address. Change the PIN to `999999`, then send `560038` and check that the other details are preserved. Confirm to save. Use a fresh shipment for another test. Sending **STOP** opts out immediately. Only use fictional data.
 
 To try takeover, choose **Start without replying** and open **Operations desk** in a second tab. Sign in with your private operator code. Search for the six-character chat code, select **Take over** and send a reply. The customer tab updates automatically. Only the assigned operator can propose a change. The customer must approve it before the operator completes it.

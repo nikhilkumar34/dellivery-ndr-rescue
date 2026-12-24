@@ -2,7 +2,7 @@
 
 [Live chat](https://dellivery-ndr-rescue-e06q.onrender.com) · [Operations desk](https://dellivery-ndr-rescue-e06q.onrender.com/ops) · [Health](https://dellivery-ndr-rescue-e06q.onrender.com/api/health) · [Public source](https://github.com/nikhilkumar34/dellivery-ndr-rescue) · [Walkthrough](walkthrough.md)
 
-**Release candidate · 23 December 2026.** The frozen [Render application build](https://github.com/nikhilkumar34/dellivery-ndr-rescue/commit/06f59f20bdf8c3a84f2d7139588096c77070bccf) is `06f59f2`. Later commits add evidence, release tooling and tests. Manual deployment is intentional. The actual Sunday check and the presenter's timed rehearsals remain open.
+**Release update · 24 December 2026.** The [voice reminder](voice.md) extends the [23 December baseline](https://github.com/nikhilkumar34/dellivery-ndr-rescue/commit/06f59f20bdf8c3a84f2d7139588096c77070bccf). The new migration adds one table and a partial index. Manual deployment is intentional. The actual Sunday check and the presenter's timed rehearsals remain open.
 
 ## Reviewer access
 
@@ -35,7 +35,7 @@ Use [.env.example](../.env.example) locally. The [Render configuration](../rende
 
 ## Evidence log
 
-All times are IST on 23 December 2026. Hosted checks target `06f59f2`. The independent checkout used `fffa52f`, which adds only documentation and evaluation results to that build. The references below are reproducible checks. Raw chat transcripts, customer data, session IDs and credentials are excluded.
+The baseline checks below ran on 23 December 2026 in IST against `06f59f2`. The independent checkout used `fffa52f`, which adds only documentation and evaluation results to that build. Raw chat transcripts, customer data, session IDs and credentials are excluded.
 
 | When | Check and expected result | Observed |
 |---|---|---|
@@ -49,7 +49,7 @@ All times are IST on 23 December 2026. Hosted checks target `06f59f2`. The indep
 
 At 22:30 the expanded local suite passed **54/54** with PostgreSQL and no skips. It adds the persistent write outage and the exact [Hindi walkthrough](walkthrough.md) with a controlled Sunday clock. The latter rejected today, let the customer change Monday evening to morning and booked once on the fourth turn. Type checking passed.
 
-The [acceptance matrix](test-matrix.md) covers M1–M6. [Phase 4](evaluation.md) records 11 hosted scenarios across the four languages and the separate 300-case replay. Serviceability and native-script replies are included. Per-brand policies and outbound calls are deferred.
+The [acceptance matrix](test-matrix.md) covers M1–M6. [Phase 4](evaluation.md) records 11 hosted scenarios across the four languages and the separate 300-case replay. Serviceability, native-script replies and opt-in in-browser calls are included. Per-brand policies are deferred. Telephone dialing requires separate consent and configuration.
 
 ## Repeat the checks
 
