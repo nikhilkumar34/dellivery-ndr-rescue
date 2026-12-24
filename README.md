@@ -4,6 +4,8 @@
 
 **Phase 5 · Release candidate.** Choose one of five failed-delivery scenarios and chat in English, Hinglish, Hindi or Tamil. The first message creates a synthetic sandbox shipment. The agent can schedule a reattempt, correct an address, request a prepaid link or confirm a return. It reads the proposal back and checks the TMS before reporting success.
 
+See [Phase 6 verification](docs/phase-6.md) for opt-outs, address edits, desk recovery and the hosted regression checks.
+
 Start with the [20-minute walkthrough](docs/walkthrough.md) for a guided demo. The [release guide](docs/release.md) covers reviewer access, architecture, environment settings, live evidence, Sunday verification and rollback.
 
 **Compare brand policies** by choosing **Cash unavailable** and switching between **Mango Lane** and **Northstar Home** on a new chat. Try `pay online` for each. Open **Brand settings** on the desk to preview and publish changes to tone, languages and actions. See the [G2 walkthrough](docs/brands.md).

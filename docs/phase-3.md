@@ -24,9 +24,9 @@ The desk shows the dedicated demo tenant. The customer view uses an opaque conve
 |---|---|
 | Polling | `POLL_DEMO=true` enables one scan per five-minute interval while running. The worker follows open-report pages and reserves TMS capacity for interactive work. It records scan start, pages, last success and failure. |
 | Outreach | A separate cycle checks for unprocessed reports every 15 seconds. The first poll defines a fixed cutoff 30 minutes before startup. Older uncontacted reports form the seed backlog. Newer items remain eligible across restarts. Repeated scans deduplicate by tenant and NDR. |
-| Silence | Two durable jobs are scheduled at first outreach. `REMINDER_AFTER_MINUTES` defaults to 30 and `HANDOFF_AFTER_MINUTES` defaults to 60. The worker checks ownership, customer activity, state and suppression under lock. If both deadlines have passed, it skips the stale reminder and hands off directly. |
+| Silence | Two durable jobs are scheduled at first outreach. `REMINDER_AFTER_MINUTES` defaults to 30 and `HANDOFF_AFTER_MINUTES` defaults to 60. The worker checks ownership, customer activity, state and suppression under lock. When both deadlines pass during sleep, [Phase 6](phase-6.md) checks the shipment, catches up an eligible text reminder once and preserves the reply window. Stale voice calls are canceled. |
 | Takeover | A claim locks the conversation row and cancels automation. A delayed PIN lookup rechecks ownership and version before sending a bot message. Customer approval is bound to the current proposal. A new message or release invalidates it. |
-| Writes | The desk reuses chat validation, the existing idempotency key and remote verification. Cases with pending or uncertain mutations remain read-only pending reconciliation. |
+| Writes | The desk reuses chat validation, the existing idempotency key and remote verification. Pending mutations stay locked. Operators can claim uncertain cases, check the TMS receipt and conditionally retry the original change using the same key. |
 
 Render runs recovery, timers and polling in the free web process. During sleep there is no running clock loop. Overdue work is checked after wake-up. An always-on worker is needed for a firm response deadline. The standalone command is `npm run worker` with the same environment and database and `RECOVER_IN_WEB=false` in the web process.
 

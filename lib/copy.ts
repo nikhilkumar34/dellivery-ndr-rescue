@@ -211,6 +211,7 @@ const phrases = {
     'வீட்டு எண் 9, டெமோ தெரு, டெஸ்ட் கேட் அருகில், நகரம் Bengaluru, பின்கோடு 560038',
   ],
   sending: ['Checking your request…', 'Check kar rahe hain…', 'जाँच जारी है…', 'சரிபார்க்கிறோம்…'],
+  optOut: ['Stop messages', 'Messages band karein', 'संदेश बंद करें', 'செய்திகளை நிறுத்து'],
   done: ['Chat closed', 'Chat band hai', 'बातचीत समाप्त', 'உரையாடல் முடிந்தது'],
 } as const
 export type Phrase = keyof typeof phrases

@@ -18,6 +18,48 @@ export function parseAddress(
     .trim()
     .replace(/[\n;]+/g, ', ')
   const pins = s.match(pinPattern) ?? []
+  // A correction can invalidate a previously valid PIN. Never fold a broken
+  // replacement (or the surrounding instruction) into the street address.
+  const pinEdit = /(?:\bpin(?:\s*code)?\b|पिन|பின்கோடு|அஞ்சல் குறியீடு)/i.test(s)
+  if (
+    pins.length > 1 ||
+    (!pins.length &&
+      (pinEdit ||
+        /^(?:.*\b(?:wrong|instead|correct)\b.*?)?\s*\d{4,}\s*(?:instead)?[.!, ]*$/i.test(s)))
+  ) {
+    delete draft.pincode
+    if (previous.line1 || pins.length > 1) return draft
+  }
+  if (
+    previous.line1 &&
+    pins.length === 1 &&
+    (pinEdit || /\binstead\b/i.test(s)) &&
+    !linePattern.test(s.replace(pinPattern, '')) &&
+    !/near|landmark|city|opposite/i.test(s)
+  )
+    return { ...draft, pincode: pins[0] }
+
+  // Replace a single known unit number only. More than one candidate (or
+  // none) requires a new complete street line, never a guessed replacement.
+  const unit = s.match(
+    /^(?:(?:actually|please|change|update|correct|the|my|use|make|it)[,\s]+)*(?:flat|house|unit|apt|plot|door|apartment)(?:\s*(?:number|no\.?))?\s*(?:to|is|:|#)?\s*([a-z]?\d+[\w/-]*)(?:\s+instead)?[.! ]*$/i,
+  )
+  if (unit && previous.line1) {
+    const target =
+      /(\b(?:flat|house|unit|apt|plot|door|apartment)(?:\s*(?:number|no\.?))?\s*[:#]?\s*)[a-z]?\d+[\w/-]*/gi
+    if (previous.line1.match(target)?.length === 1)
+      draft.line1 = previous.line1.replace(target, (_, label) => label + unit[1])
+    else delete draft.line1
+    return draft
+  }
+  if (
+    previous.line1 &&
+    /\b(?:change|update|correct)\b.*\b(?:house|flat|number|street|road|unit)\b/i.test(s) &&
+    !s.includes(',')
+  ) {
+    delete draft.line1
+    return draft
+  }
   const malformed =
     /(?:\bpin(?:\s*code)?|पिन\s*कोड|பின்கோடு)\s*[:=-]?\s*\d+\s*[.।,]*$|(?:^|,)\s*\d{4,5}\s*[.।,]*$/i
   if (pins.length === 1) draft.pincode = pins[0]
@@ -61,6 +103,20 @@ export function parseAddress(
     parts.pop()
   if (parts.length > 1 && !marker && draft.city && parts.at(-1)?.toLowerCase() === 'india')
     parts.pop()
+  // "near Test Park, Mysuru 570001" supplies a city even without a city label.
+  const tail = parts.at(-1)
+  if (
+    tail &&
+    parts.length > 1 &&
+    marker &&
+    !cityMatch &&
+    pins.length &&
+    raw.lastIndexOf(tail) > raw.indexOf(marker[0]) &&
+    /^[\p{L}\p{M} ]+$/u.test(tail) &&
+    !linePattern.test(tail)
+  ) {
+    draft.city = parts.pop()
+  }
   s = parts.join(', ')
   if (
     !s ||

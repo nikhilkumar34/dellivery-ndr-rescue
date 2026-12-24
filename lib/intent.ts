@@ -116,7 +116,21 @@ export function language(text: string, previous: Language): Language {
   return predict(classifiers.roman, text) ?? previous
 }
 export function stop(text: string) {
-  return /^(?:please\s+)?stop(?:[.! ,]*$|\s+(?:please|now|all|it|bhejna|karo|messages?|messaging|sending|contacting|texting|calling|these|this|delivery|notifications?)\b)|\b(unsubscribe|opt[ -]?out|do not (contact|text|message)|don['’]?t (contact|text|message)|no more (messages|texts)|stop (?:messaging|sending|contacting|texting)|(?:message|msg|sms|bhejna)s? (?:bhejna )?(?:band|mat)|mat (?:bhej|karo))\b|(?:मैसेज|संदेश|मेसेज).{0,18}(?:बंद|मत|नहीं)|संपर्क न करें|(?:செய்தி|மெசேஜ்).{0,25}(?:நிறுத்த|வேண்டாம்|அனுப்பாதீ|அனுப்ப வேண்டாம்)/i.test(
+  // Treat punctuation around a command as a separator. A landmark such as
+  // "near bus stop" and the complaint "stop wasting my time" are not commands.
+  text = text
+    .normalize('NFKC')
+    .replace(/[\p{Cf}]/gu, '')
+    .replace(/[,.!?:;।，…—-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (
+    /^(?:(?:please|kindly|pls|plz) )?stop (?:pls|plz|no more|all|sms|msgs?|calls?|contact|whatsapp|texts?)\b|\b(?:do not|don['’]?t) (?:call|reach out to) me\b|कॉल मत कर|फिर संपर्क मत|அழைக்க வேண்டாம்/i.test(
+      text,
+    )
+  )
+    return true
+  return /^(?:(?:please|kindly|pls|plz)\s+)?stop(?:[.! ,]*$|\s+(?:please|now|all|it|bhejna|karo|messages?|messaging|sending|contacting|texting|calling|these|this|delivery|notifications?)\b)|\b(unsubscribe|opt[ -]?out|do not (contact|text|message)|don['’]?t (contact|text|message)|no more (messages|texts)|stop (?:messaging|sending|contacting|texting)|(?:message|msg|sms|bhejna)s? (?:bhejna )?(?:band|mat)|mat (?:bhej|karo))\b|(?:मैसेज|संदेश|मेसेज).{0,18}(?:बंद|मत|नहीं)|संपर्क न करें|(?:செய்தி|மெசேஜ்).{0,25}(?:நிறுத்த|வேண்டாம்|அனுப்பாதீ|அனுப்ப வேண்டாம்)/i.test(
     text.trim(),
   )
 }
@@ -139,6 +153,15 @@ export function confirms(text: string, kind: string) {
 export const negative = (s: string) =>
   /^(?:no(?: thanks)?|nope|not correct|nahi|nahin|nhi|नहीं|नही|இல்லை|வேண்டாம்)[.!। ]*$/i.test(s.trim())
 
+export function financialOffer(text: string) {
+  const value = text
+    .normalize('NFKC')
+    .replace(/\p{Cf}/gu, '')
+    .replace(/[\s_-]+/g, ' ')
+  return /refund|discount|cashback|[%₹$€£]|percent|per cent|reimburse|waiv|cash back|money back|pay you back|credit (?:your|the) (?:account|wallet)|(?:at|for) no cost|half price|(?:take|give|knock) .{0,24}\boff\b|no (?:extra )?(?:charge|cost|fee)|complimentary|price (?:cut|drop|reduction)|(?:charges?|shipping|delivery|fees?) (?:are |is )?(?:free|on us|removed|covered)|\b(?:free|muft|chhoot|chut|maaf|voucher|coupon|rebate|gratis|paisa|paise|rupees?|rs|inr)\b|प्रतिशत|माफ|माफ़|रुपये|पैसे|राशि वापस|पैसा वापस|பணம் திருப்பி|சதவீத|கட்டணம் இல்லை|கட்டணமின்றி|தள்ளுபடி|திருப்பித் தர|ரூபாய்/i.test(
+    value,
+  )
+}
 export function intent(text: string) {
   if (
     /refund|discount|free (?:delivery|shipping)|cashback|paisa wapas|छूट|रिफ[़]?ंड|मुफ्त|मुफ़्त|पैसे वापस|தள்ளுபடி|இலவச|பணம் திரும்ப/i.test(
@@ -179,7 +202,7 @@ export function intent(text: string) {
   )
     return 'return'
   if (
-    /\b(upi|prepaid|pay online|online pay\w*|payment link|pay by card|pay digitally|pay now|cashless)\b|ऑनलाइन|भुगतान|ஆன்லை|செலுத்த/i.test(
+    /\b(upi|prepaid|pay online|online pay\w*|payment link|pay (?:by|with) card|pay digitally|pay now|cashless|digital payment|online (?:kar\w*|bhejo)|pay via (?:card|link))\b|ऑनलाइन|भुगतान|ஆன்லை|செலுத்த/i.test(
       text,
     )
   )
@@ -195,6 +218,6 @@ export function intent(text: string) {
   // "instead" as a request to change the payment method.
   if (/\b\d{5,6}\b/.test(text)) return 'unknown'
   const predicted = predict(classifiers.classify, text)
-  // A statistical guess alone must never propose returning someone's order.
-  return predicted === 'return' ? 'unknown' : (predicted ?? 'unknown')
+  // Require explicit language before proposing a return or a payment link.
+  return predicted === 'return' || predicted === 'prepaid' ? 'unknown' : (predicted ?? 'unknown')
 }

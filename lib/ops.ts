@@ -76,7 +76,9 @@ export async function handleDesk(req: Request) {
       throw new Failure(400, 'invalid_case')
     if (b.action !== 'detail') {
       if (
-        !['claim', 'release', 'send', 'propose', 'complete'].includes(b.action) ||
+        !['claim', 'release', 'send', 'propose', 'complete', 'recheck', 'retry', 'policy'].includes(
+          b.action,
+        ) ||
         typeof (b.text ?? '') !== 'string' ||
         b.text?.length > 1000
       )

@@ -24,7 +24,16 @@ import type { Policy } from '../../lib/brand'
 import BrandSettings from './brand-settings'
 
 type Board = Awaited<ReturnType<typeof board>> & { actor: string }
-type Log = { at: string; actor?: string; event: string; kind?: string; status?: string }
+type Log = {
+  attempt_no: number
+  receipt?: string
+  conversation: string
+  at: string
+  actor?: string
+  event: string
+  kind?: string
+  status?: string
+}
 type Detail = {
   id: string
   awb: string
@@ -37,6 +46,7 @@ type Detail = {
   owner: string | null
   customer_confirmed: boolean
   version: number
+  attempt_no: number
   attempted_at: string
   messages: { text: string; actor: string; at: string }[]
   events: Log[]
@@ -89,6 +99,8 @@ const duration = (n: number | null) =>
 const percent = (n: number, d: number) => (d ? +((n * 100) / d).toFixed(1) + '%' : '—')
 const errors: Record<string, string> = {
   invalid_code: 'Check your desk access code.',
+  review_conflict:
+    'The shipment or customer request changed. Keep the write on hold and investigate with dispatch.',
   case_locked: 'Another operator owns this case or it is locked for verification.',
   refresh_case: 'The chat changed. Review the latest message before retrying.',
   unsafe_message: 'Remove financial offers, links or sensitive requests.',
@@ -276,10 +288,11 @@ export default function Desk() {
   const m = data.metrics,
     page = Number(filters.page || 0)
   const mine = detail?.owner === data.actor
+  const reviewing = detail?.actions.some((a) => a.state === 'review')
   const locked =
     !!detail &&
     (['done', 'stopped', 'writing'].includes(detail.state) ||
-      detail.actions.some((a) => ['pending', 'review'].includes(a.state)))
+      detail.actions.some((a) => a.state === 'pending'))
   const track = data.monitor
   const metrics = [
     [
@@ -540,7 +553,36 @@ export default function Desk() {
                 {error && <div role="alert">{error}</div>}
                 {mine && !locked ? (
                   <div className="op-composer">
-                    {detail.customer_confirmed ? (
+                    {reviewing ? (
+                      <>
+                        <small className="op-receipt" role="status">
+                          {detail.events.find((e) => e.conversation === detail.id)?.event ===
+                          'receipt_missing'
+                            ? 'No matching receipt yet. Check for customer changes before retrying.'
+                            : 'Write unverified. Check the shipment before retrying the original confirmed change.'}
+                        </small>
+                        <button
+                          className="op-primary"
+                          disabled={loading || offline}
+                          onClick={() => act('recheck')}
+                        >
+                          Check TMS receipt
+                        </button>
+                        <button
+                          disabled={loading || offline}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                'Retry the original change with the same idempotency key?',
+                              )
+                            )
+                              void act('retry')
+                          }}
+                        >
+                          Retry original change
+                        </button>
+                      </>
+                    ) : detail.customer_confirmed ? (
                       <button
                         className="op-primary"
                         disabled={loading || offline}
@@ -576,6 +618,21 @@ export default function Desk() {
                           onChange={(e) => write(e.target.value)}
                           placeholder={proposal ? 'Tomorrow evening' : 'Write a reply…'}
                         />
+                        {!proposal && !text.trim() && (
+                          <button
+                            disabled={loading || offline}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  'Send the approved reply declining refunds, discounts and free delivery?',
+                                )
+                              )
+                                void act('policy')
+                            }}
+                          >
+                            Send policy reply
+                          </button>
+                        )}
                         <button
                           className="op-primary"
                           disabled={loading || offline || !text.trim()}
@@ -603,7 +660,9 @@ export default function Desk() {
                 <div className="op-section">Shipment timeline</div>
                 <div className="op-summary">
                   {label(detail.reason)}
-                  <small>Attempted {time(detail.attempted_at)} IST</small>
+                  <small>
+                    Attempt {detail.attempt_no ?? '—'} · {time(detail.attempted_at)} IST
+                  </small>
                   {detail.policy && (
                     <>
                       <small>
@@ -635,7 +694,12 @@ export default function Desk() {
                         {ev.kind ? ' · ' + label(ev.kind) : ''} {ev.status}
                       </b>
                       <small>
-                        {ev.actor ? label(ev.actor) : 'System'} · {time(ev.at)}
+                        Attempt {ev.attempt_no ?? '—'} · {ev.actor ? label(ev.actor) : 'System'} ·{' '}
+                        {time(ev.at)}
+                        {ev.receipt && ' · #' + ev.receipt}
+                        {ev.conversation !== detail.id && (
+                          <button onClick={() => choose(ev.conversation)}>Open chat</button>
+                        )}
                       </small>
                     </div>
                   ))}

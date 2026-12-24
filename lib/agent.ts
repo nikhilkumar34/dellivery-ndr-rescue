@@ -106,7 +106,11 @@ export async function decide(
     }
     if (addressing) return address(previous)
     if (reason === 'CUSTOMER_REFUSED') return scheduling()
-    if (reason === 'COD_NOT_READY') return offer(cash)
+    if (draft?.kind === 'partial') return scheduling()
+    if (reason === 'COD_NOT_READY')
+      return permitted(p, 'payment-mode')
+        ? { text: greeting(p, lang, reason), tag: 'clarify_payment' }
+        : blocked()
     if (reason === 'ADDRESS_ISSUE') return ask('ADDRESS_ISSUE')
     return scheduling()
   }

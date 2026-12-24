@@ -91,6 +91,95 @@ function mock(t, reason, lang) {
   })
   return { key, writes, calls, s, flags }
 }
+test('stop accepts natural opt-outs without suppressing addresses or complaints', () => {
+  for (const text of [
+    'STOP, please',
+    'STOP! No more calls',
+    'stop msg karo',
+    'Please, stop.',
+    'do not call me again',
+    'कॉल मत करो',
+    'அழைக்க வேண்டாம்',
+  ])
+    assert.ok(stop(text), text)
+  for (const text of [
+    'Near bus stop',
+    'stop wasting my time',
+    'Stopwatch Lane',
+    'do not stop messages',
+  ])
+    assert.ok(!stop(text), text)
+})
+
+dbTest('polite STOP after booking blocks all messages without canceling the booking', async (t) => {
+  const { key, writes, s } = mock(t, reasons[0], 'en')
+  const { conversation_id: id } = await start({ key, awb: report.awb })
+  await turn(id, date + ' morning')
+  await turn(id, 'yes')
+  await turn(id, 'STOP, please')
+  assert.ok(s.opted_out)
+  assert.deepEqual(
+    writes.map((w) => w.path),
+    ['reattempt', 'opt-out'],
+  )
+  assert.deepEqual((await turn(id, 'hello')).messages, [])
+})
+
+dbTest(
+  'changes outside the date window cannot switch payment or confirm the old slot',
+  async (t) => {
+    const { key, writes } = mock(t, 'COD_NOT_READY', 'en')
+    const { conversation_id: id } = await start({ key, awb: report.awb })
+    for (const text of ['next week instead', 'next month', 'अगले हफ्ते', 'அடுத்த வாரம்']) {
+      await turn(id, date + ' morning')
+      const answer = await turn(id, text)
+      assert.ok(
+        languages.some((l) => answer.messages[0].text === say(l, 'invalidDate')),
+        text,
+      )
+      await turn(id, 'yes')
+      await turn(id, 'yes')
+    }
+    assert.equal(writes.length, 0)
+    await turn(id, 'UPI link bhejo')
+    await turn(id, 'yes')
+    assert.deepEqual(
+      writes.map((w) => w.path),
+      ['payment-mode'],
+    )
+  },
+)
+
+dbTest('partial address edits keep only valid fields and require renewed PIN checks', async (t) => {
+  const { key, writes, calls } = mock(t, 'ADDRESS_ISSUE', 'en')
+  const { conversation_id: id } = await start({ key, awb: report.awb })
+  const send = async (text) => (await turn(id, text)).messages[0].text
+  await send('Flat 8, Test Road, near Test Park, city Bengaluru, PIN 560038')
+  assert.match(await send('Actually change the house number to 18'), /Flat 18, Test Road/)
+  assert.match(await send('wrong PIN, 56003 instead'), /six-digit/)
+  assert.match(await send('yes'), /six-digit/)
+  assert.equal(writes.length, 0)
+  assert.match(await send('560038'), /Flat 18, Test Road/)
+  await send('yes')
+  assert.equal(calls.filter((x) => x === '560038').length, 4)
+  assert.deepEqual(writes[0].payload, {
+    line1: 'Flat 18, Test Road',
+    landmark: 'Test Park',
+    city: 'Bengaluru',
+    pincode: '560038',
+  })
+})
+
+test('unit-only updates never guess between two numbers or merge two cities', () => {
+  const a = parseAddress('Flat 8, Test Road, near Test Park, Mysuru 570001', {}, 'Bengaluru')
+  assert.equal(a.city, 'Mysuru')
+  assert.equal(parseAddress('Flat 9 instead', a).line1, 'Flat 9, Test Road')
+  assert.equal(
+    parseAddress('Flat 9 instead', { ...a, line1: 'House 5, Flat 8, Test Road' }).line1,
+    undefined,
+  )
+})
+
 for (const synthetic of [false, true]) {
   dbTest(
     'STOP scope across shipments with a shared ' +

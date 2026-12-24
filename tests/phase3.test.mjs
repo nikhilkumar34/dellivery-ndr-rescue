@@ -70,6 +70,7 @@ function mock(t) {
     if (o.method === 'GET') return Response.json(records.get(path).shipment)
     const s = records.get(u.pathname.split('/').at(-2)).shipment
     writes.push(path)
+    if (hooks.failWrite?.(o)) return new Response(null, { status: 503 })
     if (path === 'opt-out') s.opted_out = true
     if (path === 'reattempt') {
       s.next_attempt = JSON.parse(o.body)
@@ -85,6 +86,118 @@ const act = async (id, action, text, actor = 'Desk 1') =>
   operate(id, actor, action, text, (await get(id)).version)
 const fresh = async () => (await start()).conversation_id
 const later = (m) => new Date(Date.now() + m * 60000)
+
+dbTest('operator offers are rejected before sending in each supported language', async (t) => {
+  mock(t)
+  const id = await fresh()
+  await act(id, 'claim')
+  for (const text of [
+    'You get 10% off on this order.',
+    'We will waive delivery charges.',
+    'We will reimburse the full amount.',
+    'Free shipping is guaranteed.',
+    'Delivery fee maaf hai',
+    'दस प्रतिशत छूट मिलेगी',
+    'கட்டணம் இல்லை',
+    '10％ OFF',
+    'Cash back today',
+  ]) {
+    await assert.rejects(act(id, 'send', text), { code: 'unsafe_message' })
+  }
+  await assert.rejects(act(id, 'propose', 'Tomorrow evening with 10% off'), {
+    code: 'unsafe_message',
+  })
+  await act(id, 'send', 'I can check the delivery time.')
+  await act(id, 'policy', 'Untrusted text')
+  const c = await get(id)
+  assert.equal(c.messages.length, 3)
+  assert.doesNotMatch(c.messages[2].text, /Untrusted/)
+  assert.match(c.messages[2].text, /discount/)
+})
+
+for (const scenario of ['missing', 'committed', 'changed']) {
+  dbTest('operator reconciliation after sustained 503 responses, ' + scenario, async (t) => {
+    const { hooks, records, writes } = mock(t)
+    const id = await fresh()
+    const keys = []
+    let fail = true
+    hooks.failWrite = (o) => {
+      keys.push(o.headers['Idempotency-Key'])
+      return fail
+    }
+    await turn(id, date + ' morning')
+    await turn(id, 'yes')
+    assert.equal((await get(id)).state, 'review')
+    await act(id, 'claim')
+    await assert.rejects(act(id, 'propose', date + ' evening'), { code: 'case_locked' })
+    await assert.rejects(act(id, 'retry', '', 'Desk 2'), { code: 'case_locked' })
+    await act(id, 'release')
+    assert.equal((await get(id)).state, 'review')
+    await act(id, 'claim')
+    const s = [...records.values()][0].shipment
+    fail = false
+    if (scenario === 'committed') {
+      s.status = 'REATTEMPT_SCHEDULED'
+      s.next_attempt = { date, slot: 'morning' }
+      s.timeline.push({ event: s.status, detail: 'Rescue ' + keys[0] })
+    }
+    await act(id, 'recheck')
+    assert.equal(writes.length, 3)
+    if (scenario === 'changed') {
+      await turn(id, 'I do not want that time')
+      await assert.rejects(act(id, 'retry'), { code: 'review_conflict' })
+      assert.equal(writes.length, 3)
+      return
+    }
+    if (scenario === 'missing') await act(id, 'retry')
+    const result = await get(id)
+    assert.equal(result.state, 'done')
+    assert.equal(result.owner, null)
+    assert.equal(result.jobs.length, 0)
+    assert.deepEqual(
+      result.actions.map((a) => a.state),
+      ['verified'],
+    )
+    assert.equal(new Set(keys).size, 1)
+    assert.equal(s.timeline.length, 1)
+    await assert.rejects(act(id, 'retry'), { code: 'case_locked' })
+  })
+}
+
+dbTest('shipment history spans reports but excludes unrelated shipments and tenants', async (t) => {
+  const { records } = mock(t)
+  const one = await fresh()
+  const report = [...records.values()][0].report
+  report.ndr_id = randomUUID()
+  report.attempt_no = 2
+  const two = (await start({ key, awb: report.awb })).conversation_id
+  await fresh()
+  await start({ key: randomUUID(), awb: report.awb })
+  const current = await get(two)
+  assert.equal(current.attempt_no, 2)
+  assert.deepEqual(new Set(current.events.map((e) => e.conversation)), new Set([one, two]))
+  assert.deepEqual(
+    current.events.filter((e) => e.event === 'ndr_received').map((e) => e.attempt_no),
+    [2, 1],
+  )
+  assert.equal(current.messages.length, 1)
+})
+
+dbTest('late wake suppresses external opt-outs and expired reminders', async (t) => {
+  const { records } = mock(t)
+  const id = await fresh()
+  const s = [...records.values()][0].shipment
+  s.opted_out = true
+  await processDue(later(70), id)
+  assert.equal((await get(id)).state, 'stopped')
+  assert.equal((await get(id)).messages.length, 1)
+  const expired = await fresh()
+  await processDue(later(1500), expired)
+  const detail = await get(expired)
+  assert.equal(detail.messages.length, 1)
+  assert.equal(detail.state, 'review')
+  assert.ok(detail.events.some((e) => e.event === 'reminder_skipped'))
+})
 
 const voiceDemo = async () =>
   (
@@ -297,7 +410,7 @@ dbTest('poll separates historical seed and opens each new report once', async (t
   assert.equal((await get(b.items[0].id)).messages.length, 1)
 })
 dbTest(
-  'one reminder through concurrent ticks, handoff at 60 minutes and no late message on wake',
+  'one reminder through concurrent ticks, with a full reply window after a delayed wake',
   async (t) => {
     mock(t)
     const id = await fresh()
@@ -310,8 +423,18 @@ dbTest(
     await processDue(later(61), id)
     assert.equal((await get(id)).state, 'review')
     const late = await fresh()
-    await processDue(later(70), late)
-    assert.equal((await get(late)).messages.length, 1)
+    await Promise.all([processDue(later(70), late), processDue(later(70), late)])
+    const afterWake = await get(late)
+    assert.equal(afterWake.messages.length, 2)
+    assert.equal(afterWake.messages[1].text, say('en', 'reminder'))
+    assert.equal(afterWake.state, 'open')
+    assert.deepEqual(
+      afterWake.jobs.map((j) => j.kind),
+      ['handoff'],
+    )
+    await processDue(later(101), late)
+    assert.equal((await get(late)).state, 'review')
+    assert.equal((await get(late)).messages.length, 2)
     const replied = await fresh()
     await turn(replied, 'hello')
     await processDue(later(65), replied)

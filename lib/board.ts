@@ -136,15 +136,22 @@ export async function detail(db: DB, id: string) {
   } = await db.query(
     `SELECT c.id,r.awb,coalesce(c.brand_policy->>'brand',s.brand) AS brand,s.brand AS source_brand,
     c.brand_policy AS policy,r.reason,c.locale,c.state,c.version,c.owner,c.customer_confirmed,
-   r.attempted_at FROM ndr.conversations c JOIN ndr.tenants t ON t.id=c.tenant AND t.demo
+   r.attempted_at,r.attempt_no FROM ndr.conversations c JOIN ndr.tenants t ON t.id=c.tenant AND t.demo
    JOIN ndr.reports r ON r.tenant=c.tenant AND r.ndr_id=c.ndr_id
    JOIN ndr.shipments s ON s.tenant=r.tenant AND s.awb=r.awb WHERE c.id=$1`,
     [id],
   )
   if (!c) throw new Failure(404, 'conversation_not_found')
   const { rows: events } = await db.query(
-    `SELECT event,created_at AS at,metadata->>'actor' AS actor,
-   metadata->>'kind' AS kind, metadata->>'status' AS status FROM ndr.timeline WHERE conversation=$1 ORDER BY id DESC`,
+    `SELECT e.event,e.created_at AS at,e.metadata->>'actor' AS actor,
+     e.metadata->>'kind' AS kind, e.metadata->>'status' AS status, r.attempt_no,
+     e.conversation, left(e.metadata->>'action',8) AS receipt
+     FROM ndr.conversations selected
+     JOIN ndr.reports origin USING(tenant,ndr_id)
+     JOIN ndr.reports r ON r.tenant=origin.tenant AND r.awb=origin.awb
+     JOIN ndr.conversations sibling ON sibling.tenant=r.tenant AND sibling.ndr_id=r.ndr_id
+     JOIN ndr.timeline e ON e.conversation=sibling.id
+     WHERE selected.id=$1 ORDER BY e.id DESC`,
     [id],
   )
   const { rows: actions } = await db.query(

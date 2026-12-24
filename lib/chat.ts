@@ -15,7 +15,7 @@ import {
   type Policy,
 } from './brand'
 import { policyFor } from './brand-store'
-import { intent, language, stop, confirms } from './intent'
+import { financialOffer, intent, language, stop, confirms } from './intent'
 import type { Address } from './address'
 import {
   browserAction,
@@ -238,6 +238,15 @@ function matches(s: Shipment, a: Action) {
       )
   }
 }
+function stillOpen(s: Shipment) {
+  return (
+    !s.opted_out &&
+    !s.next_attempt &&
+    ['DELIVERY_FAILED', 'NDR'].includes(s.status) &&
+    !['PREPAID_PENDING', 'PREPAID'].includes(s.payment_mode ?? '') &&
+    !s.timeline.some((t) => t.event === 'ADDRESS_UPDATED')
+  )
+}
 async function settle(db: DB, c: Case, a: Action, status: 'verified' | 'review' | 'rejected') {
   return transaction(db, async () => {
     await db.query('UPDATE ndr.actions SET state=$2,updated_at=now() WHERE id=$1', [a.id, status])
@@ -249,6 +258,7 @@ async function settle(db: DB, c: Case, a: Action, status: 'verified' | 'review' 
       [c.id, state],
     )
     if (status === 'review') await desk(db, c.id)
+    else await db.query("DELETE FROM ndr.jobs WHERE conversation=$1 AND kind='ops_review'", [c.id])
     return reply(
       db,
       c.id,
@@ -550,18 +560,27 @@ export async function voiceAction(id: string, action: string) {
 export async function processDue(now = new Date(), only?: string) {
   await withClient(async (db) => {
     const { rows } = await db.query(
-      `SELECT conversation FROM ndr.jobs WHERE kind IN ('reminder','handoff')
+      `SELECT conversation, count(*) AS due_count FROM ndr.jobs WHERE kind IN ('reminder','handoff')
       AND due_at<=$1 AND ($2::uuid IS NULL OR conversation=$2)
       GROUP BY conversation ORDER BY min(due_at) LIMIT 100`,
       [now, only ?? null],
     )
-    for (const { conversation: id } of rows) {
-      await serialized(db, id, async () => {
+    for (const { conversation: id, due_count } of rows) {
+      await serialized(db, id, async (snapshot) => {
+        // After a long sleep check the remote shipment before catching up.
+        // Do not hold a transaction while waiting for the TMS.
+        const late = Number(due_count) === 2
+        const current =
+          late && snapshot.state === 'open' && !snapshot.owner
+            ? await new Tms(db, unseal(snapshot.credential))
+                .shipment(snapshot.awb)
+                .catch(() => null)
+            : null
         const phone = await transaction(db, async () => {
           const c = await forUpdate(db, id)
           const due = await db.query(
-            `SELECT kind FROM ndr.jobs WHERE conversation=$1 AND due_at<=$2
-          AND kind IN ('reminder','handoff') ORDER BY due_at DESC LIMIT 1 FOR UPDATE`,
+            `SELECT kind,due_at FROM ndr.jobs WHERE conversation=$1 AND due_at<=$2
+          AND kind IN ('reminder','handoff') ORDER BY due_at FOR UPDATE`,
             [id, now],
           )
           if (!due.rowCount) return
@@ -579,7 +598,34 @@ export async function processDue(now = new Date(), only?: string) {
             await cancelTimers(db, id)
             return
           }
-          if (due.rows[0].kind === 'handoff') {
+          if (due.rowCount === 2) {
+            const call = await callFor(db, id)
+            await cancelCall(db, id)
+            const [reminder, handoff] = due.rows
+            if (current && stillOpen(current) && !call && +now - +reminder.due_at < 86400000) {
+              // Keep the original reply window after one delayed text. Concurrent
+              // sweeps will see only the rescheduled handoff, never a second text.
+              const followUp = new Date(+now + (+handoff.due_at - +reminder.due_at))
+              await db.query("DELETE FROM ndr.jobs WHERE conversation=$1 AND kind='reminder'", [id])
+              await db.query(
+                "UPDATE ndr.jobs SET due_at=$2 WHERE conversation=$1 AND kind='handoff'",
+                [id, followUp],
+              )
+              await event(db, id, 'reminder_delayed')
+              await event(db, id, 'reminder')
+              await message(db, id, 'agent', say(c.locale, 'reminder'))
+              return
+            }
+            await event(db, id, 'reminder_skipped', {
+              kind: call ? 'voice' : !current ? 'unavailable' : 'ineligible',
+            })
+            if (current?.opted_out) {
+              await cancelTimers(db, id)
+              await db.query("UPDATE ndr.conversations SET state='stopped' WHERE id=$1", [id])
+              return
+            }
+          }
+          if (due.rowCount === 2 || due.rows[0].kind === 'handoff') {
             await cancelTimers(db, id)
             await db.query("UPDATE ndr.conversations SET state='review' WHERE id=$1", [id])
             await desk(db, id)
@@ -605,14 +651,7 @@ export async function processDue(now = new Date(), only?: string) {
           // external opt-out or a shipment resolved outside this application.
           const tms = new Tms(db, unseal(phone.credential))
           const current = await tms.shipment(phone.awb).catch(() => null)
-          if (
-            !current ||
-            current.opted_out ||
-            current.next_attempt ||
-            current.status === 'RTO_CONFIRMED' ||
-            current.payment_mode === 'PREPAID_PENDING' ||
-            current.timeline.some((e) => e.event === 'ADDRESS_UPDATED')
-          ) {
+          if (!current || !stillOpen(current)) {
             await transaction(db, async () => {
               const call = await callFor(db, id)
               if (call?.state === 'dispatching') await changeCall(db, id, call, 'canceled')
@@ -631,21 +670,29 @@ export async function processDue(now = new Date(), only?: string) {
   })
 }
 
-export type DeskAction = 'claim' | 'release' | 'send' | 'propose' | 'complete'
-async function guard(db: DB, c: Case, actor: string, claim = false) {
+export type DeskAction =
+  'claim' | 'release' | 'send' | 'propose' | 'complete' | 'recheck' | 'retry' | 'policy'
+async function guard(db: DB, c: Case, actor: string, action: DeskAction) {
   if (!c.demo) throw new Failure(404, 'conversation_not_found')
   if (
-    (claim ? !!c.owner : c.owner !== actor) ||
+    (action === 'claim' ? !!c.owner : c.owner !== actor) ||
     ['stopped', 'writing', 'done'].includes(c.state) ||
-    (await suppressed(db, c)) ||
-    (
-      await db.query(
-        "SELECT 1 FROM ndr.actions WHERE conversation=$1 AND state IN ('pending','review')",
-        [c.id],
-      )
-    ).rowCount
+    (await suppressed(db, c))
   )
     throw new Failure(409, 'case_locked')
+  const {
+    rows: [unsettled],
+  } = await db.query(
+    "SELECT * FROM ndr.actions WHERE conversation=$1 AND state IN ('pending','review') ORDER BY state LIMIT 1",
+    [c.id],
+  )
+  if (
+    unsettled?.state === 'pending' ||
+    (unsettled && !['claim', 'release', 'recheck', 'retry'].includes(action)) ||
+    (!unsettled && ['recheck', 'retry'].includes(action))
+  )
+    throw new Failure(409, 'case_locked')
+  return unsettled as Action | undefined
 }
 export function operate(
   id: string,
@@ -659,21 +706,68 @@ export function operate(
       // Intentionally take the row lock directly so a lookup in progress can be interrupted.
       return transaction(db, async () => {
         const c = await forUpdate(db, id)
-        await guard(db, c, actor, true)
+        const review = await guard(db, c, actor, action)
         await cancelCall(db, id)
         await db.query(
-          `UPDATE ndr.conversations SET owner=$2,state='open',proposal=NULL,
+          `UPDATE ndr.conversations SET owner=$2,state=$3,proposal=NULL,
           customer_confirmed=false,version=version+1 WHERE id=$1`,
-          [id, actor],
+          [id, actor, review ? 'review' : 'open'],
         )
-        await db.query('DELETE FROM ndr.jobs WHERE conversation=$1', [id])
+        if (!review) await db.query('DELETE FROM ndr.jobs WHERE conversation=$1', [id])
         await event(db, id, 'claimed', { actor })
       })
     }
     return serialized(db, id, async (c) => {
-      await guard(db, c, actor)
+      const review = await guard(db, c, actor, action)
       if (c.version !== version) throw new Failure(409, 'refresh_case')
       const tms = new Tms(db, unseal(c.credential))
+      // The contact lock serializes review with customer messages and opt-outs.
+      // Reconciliation never creates a second action or changes its payload.
+      if (review && (action === 'recheck' || action === 'retry')) {
+        const current = await tms.shipment(c.awb)
+        if (current.opted_out) {
+          await transaction(db, async () => {
+            await db.query("UPDATE ndr.conversations SET state='stopped',owner=NULL WHERE id=$1", [
+              id,
+            ])
+            await event(db, id, 'upstream_opt_out', { actor })
+          })
+          return
+        }
+        if (matches(current, review)) {
+          await event(db, id, 'receipt_found', { actor, action: review.id })
+          await settle(db, c, review, 'verified')
+          return
+        }
+        await event(db, id, 'receipt_missing', { actor, action: review.id })
+        if (action === 'recheck') return
+        const changed = await db.query(
+          `SELECT 1 FROM ndr.timeline e WHERE e.conversation=$1 AND e.event='message'
+           AND e.metadata->>'actor'='customer' AND e.id > (
+             SELECT max(id) FROM ndr.timeline WHERE conversation=$1 AND event='confirmed'
+             AND metadata->>'action'=$2)`,
+          [id, review.id],
+        )
+        if (changed.rowCount || !stillOpen(current)) throw new Failure(409, 'review_conflict')
+        const choice = readAction(review)
+        if (choice.kind === 'reattempt' && !allowed(choice.data.date))
+          throw new Failure(422, 'invalidDate')
+        if (choice.kind === 'address' && !(await validatePin(db, c, tms, choice.data.pincode)))
+          throw new Failure(422, 'badPin')
+        await transaction(db, async () => {
+          await db.query("UPDATE ndr.actions SET state='pending',retry_at=now() WHERE id=$1", [
+            review.id,
+          ])
+          await db.query(
+            "UPDATE ndr.conversations SET state='writing',version=version+1 WHERE id=$1",
+            [id],
+          )
+          await event(db, id, 'operator_retry', { actor, action: review.id })
+        })
+        await execute(db, c, review, fetch)
+        return
+      }
+      if (action === 'propose' && financialOffer(text)) throw new Failure(422, 'unsafe_message')
       let proposal: Choice | undefined
       if (action === 'propose' || action === 'complete') {
         if (action === 'complete' && !c.customer_confirmed)
@@ -696,7 +790,7 @@ export function operate(
       }
       const pending = await transaction(db, async () => {
         const latest = await forUpdate(db, id)
-        await guard(db, latest, actor)
+        await guard(db, latest, actor, action)
         if (latest.version !== version) throw new Failure(409, 'refresh_case')
         if (action === 'complete' && proposal) {
           await event(db, id, 'operator_completed', { actor })
@@ -713,11 +807,15 @@ export function operate(
         } else if (action === 'propose' && proposal) {
           await event(db, id, 'operator_proposal', { actor, kind: proposal.kind })
           await message(db, id, actor, summary(c.locale, proposal))
+        } else if (action === 'policy') {
+          await event(db, id, 'policy_response', { actor })
+          await message(db, id, actor, options(c.brand_policy, c.locale, 'policy'))
         } else if (action === 'send') {
           if (
             !text.trim() ||
             text.length > 1000 ||
             stop(text) ||
+            financialOffer(text) ||
             ['abuse', 'policy'].includes(intent(text)) ||
             /https?:|www\.|otp|password|guarantee|money back|no charge|complimentary/i.test(text)
           )
@@ -742,7 +840,7 @@ export function operate(
           [
             id,
             proposal ? { sealed: seal(JSON.stringify(proposal)) } : null,
-            proposal ? 'confirm' : 'open',
+            review ? 'review' : proposal ? 'confirm' : 'open',
           ],
         )
       })

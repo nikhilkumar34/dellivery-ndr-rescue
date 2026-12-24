@@ -589,6 +589,14 @@ footer {
   font-weight: 600;
   color: #017361;
 }
+footer button {
+  margin-left: 8px;
+  padding: 8px 12px;
+  border: 1px solid #bad5cf;
+  background: white;
+  color: #016653;
+  font-size: 13px;
+}
 .caption {
   grid-column: 2;
   font-size: 12px;

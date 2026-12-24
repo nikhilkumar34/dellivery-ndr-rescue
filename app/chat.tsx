@@ -152,7 +152,7 @@ export default function Chat({ dates, today }: Props) {
     setInput('')
   }
   async function send(text: string, begin = false, call = false) {
-    if ((!text.trim() && !begin) || busy || closed) return
+    if ((!text.trim() && !begin) || busy || (closed && !(done && text === 'STOP'))) return
     setBusy(true)
     setVoice('')
     setRetry('')
@@ -483,6 +483,11 @@ export default function Chat({ dates, today }: Props) {
             <footer>
               <CheckCheck />
               {t('done')}
+              {done && (
+                <button disabled={busy} onClick={() => void send('STOP')}>
+                  {t('optOut')}
+                </button>
+              )}
             </footer>
           ) : (
             <form

@@ -18,6 +18,7 @@ export function label(date: string) {
 export function normalizeTime(text: string) {
   return text
     .toLowerCase()
+    .replace(/अगले (?:हफ्ते|सप्ताह)|அடுத்த வாரம்|\bagle (?:hafte|week)\b/g, ' next week ')
     .replace(/நாளை\s*மறுநாள்|மறுநாள்|परसों|परसो|\bparson\b/g, ' day after tomorrow ')
     .replace(/आज|இன்று/g, ' today ')
     .replace(/कल|நாளை|\btmrw?\b/g, ' tomorrow ')
@@ -33,7 +34,7 @@ export function normalizeTime(text: string) {
     .replace(/शनिवार|சனி/g, ' saturday ')
 }
 export function mentionsTime(text: string) {
-  return /\b(today|tomorrow|kal|aaj|parso|morning|afternoon|evening|subah|dopahar|shaam|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{4}-\d{2}-\d{2})\b/.test(
+  return /\b(next week|next month|yesterday|today|tomorrow|kal|aaj|parso|morning|afternoon|evening|subah|dopahar|shaam|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{4}-\d{2}-\d{2})\b/.test(
     normalizeTime(text),
   )
 }
