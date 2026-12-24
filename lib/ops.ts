@@ -3,6 +3,7 @@ import { Failure, withClient } from './db'
 import { respond } from './http'
 import { operate } from './chat'
 import { board, detail } from './board'
+import { manageBrands } from './brand-store'
 
 const digest = (s: string) => createHash('sha256').update(s).digest('hex')
 const cookie = 'ndr_desk'
@@ -68,6 +69,8 @@ export async function handleDesk(req: Request) {
         ).rows[0]?.operator,
     )
     if (!actor) throw new Failure(401, 'login_required')
+    if (b?.action === 'brands' || b?.action === 'publishBrand')
+      return respond(await manageBrands(actor, b))
     if (b?.action === 'board') return respond({ actor, ...(await board(b.filters ?? {})) })
     if (!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(b?.id))
       throw new Failure(400, 'invalid_case')

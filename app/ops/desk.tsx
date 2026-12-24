@@ -20,6 +20,8 @@ import {
 } from 'lucide-react'
 import type { Filters, board } from '../../lib/board'
 import { names, languages, reasons } from '../../lib/copy'
+import type { Policy } from '../../lib/brand'
+import BrandSettings from './brand-settings'
 
 type Board = Awaited<ReturnType<typeof board>> & { actor: string }
 type Log = { at: string; actor?: string; event: string; kind?: string; status?: string }
@@ -27,6 +29,8 @@ type Detail = {
   id: string
   awb: string
   brand: string
+  policy: Policy | null
+  source_brand: string
   reason: string
   locale: string
   state: string
@@ -88,6 +92,7 @@ const errors: Record<string, string> = {
   case_locked: 'Another operator owns this case or it is locked for verification.',
   refresh_case: 'The chat changed. Review the latest message before retrying.',
   unsafe_message: 'Remove financial offers, links or sensitive requests.',
+  brand_blocked: 'This action is disabled for this brand. Check the allowed actions.',
   badPin: 'This PIN is not serviceable.',
   invalidDate: 'Choose today through day three, excluding Sundays.',
   pinDown: 'The PIN service is unavailable. Retry shortly.',
@@ -356,6 +361,7 @@ export default function Desk() {
           ))}
         </div>
         <div className="op-monitor">
+          <BrandSettings request={request} label={label} active={detail?.brand} />
           <span>
             {m.open} unresolved · oldest {duration(m.oldest)}
           </span>
@@ -554,8 +560,9 @@ export default function Desk() {
                         </div>
                         {proposal && (
                           <small>
-                            Enter a day and slot, full address with PIN, “pay online” or “return
-                            it”. The customer must confirm.
+                            Allowed changes include{' '}
+                            {detail.policy?.actions.map(label).join(', ') ?? 'all standard actions'}
+                            . The customer must confirm.
                           </small>
                         )}
                         {detail.state === 'confirm' && (
@@ -597,6 +604,18 @@ export default function Desk() {
                 <div className="op-summary">
                   {label(detail.reason)}
                   <small>Attempted {time(detail.attempted_at)} IST</small>
+                  {detail.policy && (
+                    <>
+                      <small>
+                        {label(detail.policy.tone)} · v{detail.policy.revision} ·{' '}
+                        {detail.policy.languages.map(label).join(' / ')}
+                      </small>
+                      <small>{detail.policy.actions.map(label).join(' · ')}</small>
+                      {detail.source_brand !== detail.brand && (
+                        <small>Demo preview · TMS brand {detail.source_brand}</small>
+                      )}
+                    </>
+                  )}
                   {detail.actions.map((a, i) => (
                     <strong key={i}>
                       {label(a.kind)} · {label(a.state)}

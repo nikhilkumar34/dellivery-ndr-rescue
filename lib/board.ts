@@ -80,7 +80,7 @@ export async function board(filters: Filters) {
      LEFT JOIN ndr.reports r ON r.tenant=t.id LEFT JOIN ndr.conversations c ON c.tenant=t.id AND c.ndr_id=r.ndr_id
      WHERE t.demo GROUP BY p.tenant`)
     const { rows } = await db.query<Item>(
-      `SELECT c.id,r.awb,s.brand,r.reason,coalesce(c.locale,r.language,'en') AS language,c.owner,
+      `SELECT c.id,r.awb,coalesce(c.brand_policy->>'brand',s.brand) AS brand,r.reason,coalesce(c.locale,r.language,'en') AS language,c.owner,
      r.attempted_at AS attempted,c.contacted_at AS contacted,a.resolved,a.outcome,
      coalesce(a.pending,false) AS pending, coalesce(a.uncertain,false) AS uncertain,
      CASE WHEN c.id IS NULL AND r.attempted_at < coalesce(p.since,now()-interval '30 minutes') THEN 'backlog' ELSE 'live' END AS cohort,
@@ -134,7 +134,8 @@ export async function detail(db: DB, id: string) {
   const {
     rows: [c],
   } = await db.query(
-    `SELECT c.id,r.awb,s.brand,r.reason,c.locale,c.state,c.version,c.owner,c.customer_confirmed,
+    `SELECT c.id,r.awb,coalesce(c.brand_policy->>'brand',s.brand) AS brand,s.brand AS source_brand,
+    c.brand_policy AS policy,r.reason,c.locale,c.state,c.version,c.owner,c.customer_confirmed,
    r.attempted_at FROM ndr.conversations c JOIN ndr.tenants t ON t.id=c.tenant AND t.demo
    JOIN ndr.reports r ON r.tenant=c.tenant AND r.ndr_id=c.ndr_id
    JOIN ndr.shipments s ON s.tenant=r.tenant AND s.awb=r.awb WHERE c.id=$1`,

@@ -1,6 +1,7 @@
-import { dateText, opener, say, type Language, type Phrase, type Reason } from './copy'
+import { dateText, say, type Language, type Phrase, type Reason } from './copy'
+import { baseline, greeting, languageHelp, options, permitted, type Policy } from './brand'
 import { type Address, type AddressDraft, missingAddress, parseAddress } from './address'
-import { intent, positive, negative, confirms } from './intent'
+import { intent, language, positive, negative, confirms } from './intent'
 import { allowed, propose, mentionsTime } from './schedule'
 import type { Proposal } from './tms'
 
@@ -12,6 +13,7 @@ export type Choice =
 export type Draft =
   Choice | { kind: 'partial'; data: Partial<Proposal> } | { kind: 'collect'; data: AddressDraft }
 export type Context = {
+  policy?: Policy
   lang: Language
   reason: Reason
   city?: string
@@ -53,18 +55,30 @@ export async function decide(
   now = Date.now(),
 ): Promise<Decision> {
   const { lang, reason, draft } = c
-  const ask = (key: Phrase, d?: Draft): Decision => ({ text: say(lang, key), tag: key, draft: d })
-  const offer = (choice: Choice): Decision => ({
-    text: summary(lang, choice),
-    draft: choice,
-    tag: 'proposal',
-  })
+  const p = c.policy ?? baseline()
+  const blocked = (): Decision => ({ text: options(p, lang, 'blocked'), tag: 'brand_blocked' })
+  const ask = (key: Phrase, d?: Draft): Decision => {
+    if ((d && !permitted(p, d.kind)) || (key === 'ADDRESS_ISSUE' && !permitted(p, 'address')))
+      return blocked()
+    if (p.actions.length < 4 && (key === 'redirect' || key === 'policy'))
+      return { text: options(p, lang, key === 'policy' ? 'policy' : undefined), tag: key }
+    return { text: say(lang, key), tag: key, draft: d }
+  }
+  const offer = (choice: Choice): Decision =>
+    !permitted(p, choice.kind)
+      ? blocked()
+      : {
+          text: summary(lang, choice),
+          draft: choice,
+          tag: 'proposal',
+        }
   const cancel: Choice = { kind: 'rto', data: { reason: 'Customer confirmed return to sender' } }
   const cash: Choice = { kind: 'payment-mode', data: { mode: 'prepaid' } }
   const scheduling = () => ask('FUTURE_DELIVERY_REQUESTED', { kind: 'partial', data: {} })
   const addressing = draft?.kind === 'address' || draft?.kind === 'collect'
   const previous = addressing ? draft.data : {}
   const address = async (data: AddressDraft, confirming = false): Promise<Decision> => {
+    if (!permitted(p, 'address')) return blocked()
     const askFor = (key: Phrase, awaiting: AddressDraft['awaiting']) =>
       ask(key, { kind: 'collect', data: { ...data, awaiting } })
     const missing = missingAddress(data)
@@ -85,6 +99,7 @@ export async function decide(
   }
   if (positive(text) || (c.ready && complete(draft) && confirms(text, draft.kind))) {
     if (c.ready && complete(draft)) {
+      if (!permitted(p, draft.kind)) return blocked()
       if (draft.kind === 'address') return address(draft.data, true)
       if (draft.kind === 'reattempt' && !allowed(draft.data.date, now)) return ask('invalidDate')
       return { write: draft, text: '', tag: 'confirmed' }
@@ -101,8 +116,10 @@ export async function decide(
     return ask('redirect')
   }
   if (/^(english|हिंदी|हिन्दी|tamil|தமிழ்|hindi|hinglish)$/i.test(text)) {
+    if (!p.languages.includes(language(text, lang)))
+      return { text: languageHelp(p, lang), tag: 'language_unavailable' }
     if (c.ready && complete(draft)) return offer(draft)
-    return { text: opener(reason, lang), draft, tag: 'language' }
+    return { text: greeting(p, lang, reason), draft, tag: 'language' }
   }
   if (
     addressing &&

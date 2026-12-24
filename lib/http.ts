@@ -1,6 +1,7 @@
 import { demoState, start, turn, voiceAction } from './chat'
 import { locale, reasons } from './copy'
 import { Failure } from './db'
+import { examples } from './brand'
 
 export const respond = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } })
@@ -26,11 +27,13 @@ export async function handle(req: Request, mode: 'eval' | 'demo', id?: string) {
       return respond(mode === 'demo' ? { ...result, ui: await demoState(id) } : result)
     }
     if (mode === 'demo') {
+      if (data?.preview && !examples.includes(data.preview)) throw new Failure(400, 'invalid_brand')
       const reason = reasons.find((r) => r === data?.reason) ?? reasons[0]
       const result = await start(undefined, {
         reason,
         language: locale(data?.language),
         voice: data?.voice === true,
+        preview: data?.preview || undefined,
       })
       return respond({ ...result, ui: await demoState(result.conversation_id) })
     }

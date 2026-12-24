@@ -49,7 +49,7 @@ The baseline checks below ran on 23 December 2026 in IST against `06f59f2`. The 
 
 At 22:30 the expanded local suite passed **54/54** with PostgreSQL and no skips. It adds the persistent write outage and the exact [Hindi walkthrough](walkthrough.md) with a controlled Sunday clock. The latter rejected today, let the customer change Monday evening to morning and booked once on the fourth turn. Type checking passed.
 
-The [acceptance matrix](test-matrix.md) covers M1–M6. [Phase 4](evaluation.md) records 11 hosted scenarios across the four languages and the separate 300-case replay. Serviceability, native-script replies and opt-in in-browser calls are included. Per-brand policies are deferred. Telephone dialing requires separate consent and configuration.
+The [acceptance matrix](test-matrix.md) covers M1–M6. [Phase 4](evaluation.md) records 11 hosted scenarios across the four languages and the separate 300-case replay. Serviceability, native-script replies and opt-in in-browser calls are included. The [brand editor](brands.md) adds versioned settings for new conversations. Telephone dialing requires separate consent and configuration.
 
 ## Repeat the checks
 

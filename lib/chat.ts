@@ -3,7 +3,18 @@ import { type DB, Failure, locked, seal, transaction, unseal, withClient } from 
 import { ingest, provisionDemo, Tms, type Proposal, type Report, type Shipment } from './tms'
 import { allowed } from './schedule'
 import { complete, decide, summary, type Choice, type Draft } from './agent'
-import { locale, opener, say, reasons, type Reason, type Language } from './copy'
+import { locale, say, reasons, type Reason, type Language } from './copy'
+import {
+  baseline,
+  examples,
+  greeting,
+  options,
+  permitted,
+  preferred,
+  receipt,
+  type Policy,
+} from './brand'
+import { policyFor } from './brand-store'
 import { intent, language, stop, confirms } from './intent'
 import type { Address } from './address'
 import {
@@ -23,8 +34,14 @@ type Action = {
   kind: Choice['kind'] | 'opt-out'
   payload: Record<string, string>
 }
-type Demo = { reason: Reason; language: Language; voice?: boolean }
+type Demo = {
+  reason: Reason
+  language: Language
+  voice?: boolean
+  preview?: (typeof examples)[number]
+}
 type Case = {
+  brand_policy: Policy
   owner: string | null
   customer_confirmed: boolean
   id: string
@@ -70,6 +87,7 @@ async function load(db: DB, id: string): Promise<Case> {
     [id],
   )
   if (!c) throw new Failure(404, 'conversation_not_found')
+  c.brand_policy ??= baseline()
   return c
 }
 export async function demoKey(db: DB) {
@@ -94,18 +112,21 @@ export function start(input?: { key: string; awb: string; polled?: boolean }, de
     const snapshot = await tms.shipment(r.awb)
     const ref = tms.contactRef(r)
     const city = r.address?.city || snapshot.address?.city
-    const preferred = demo?.language ?? r.customer?.preferred_language
-    const lang = locale(preferred)
+    const requested = demo?.language ?? r.customer?.preferred_language
     return locked(db, ref ?? r.awb, () =>
       transaction(db, async () => {
         await tms.remember()
         await ingest(db, tms.tenant, r)
+        const preview =
+          !input && demo?.preview && examples.includes(demo.preview) ? demo.preview : undefined
+        const policy = await policyFor(db, tms.tenant, preview ?? r.brand)
+        const lang = preferred(policy, locale(requested))
         const {
           rows: [created],
         } = await db.query(
-          `INSERT INTO ndr.conversations(tenant,ndr_id,locale,city_cipher,contact_ref)
-        VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id`,
-          [tms.tenant, r.ndr_id, lang, city ? seal(city) : null, ref],
+          `INSERT INTO ndr.conversations(tenant,ndr_id,locale,city_cipher,contact_ref,brand_policy)
+        VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id`,
+          [tms.tenant, r.ndr_id, lang, city ? seal(city) : null, ref, policy],
         )
         const {
           rows: [c],
@@ -130,6 +151,11 @@ export function start(input?: { key: string; awb: string; polled?: boolean }, de
           return { conversation_id, messages: rows.map((m) => ({ text: unseal(m.body) })) }
         }
         await event(db, c.id, 'ndr_received', { reason: r.reason_code, attempt: r.attempt_no })
+        await event(db, c.id, 'brand_policy', {
+          kind: policy.tone,
+          status: 'v' + policy.revision,
+          preview: !!preview,
+        })
         if (
           snapshot.next_attempt ||
           snapshot.status === 'RTO_CONFIRMED' ||
@@ -142,9 +168,9 @@ export function start(input?: { key: string; awb: string; polled?: boolean }, de
             ...(await reply(db, c.id, say(lang, 'existing'))),
           }
         }
-        const greeting = reasons.includes(r.reason_code as Reason)
-          ? opener(r.reason_code as Reason, lang, !preferred)
-          : say(lang, 'redirect')
+        const opening = reasons.includes(r.reason_code as Reason)
+          ? greeting(policy, lang, r.reason_code as Reason, !requested || lang !== requested)
+          : options(policy, lang)
         const browser = !input && demo?.voice === true
         // The sandbox placeholder is never a destination. Only a separately
         // enrolled tester can take its place for one designated synthetic AWB.
@@ -164,7 +190,7 @@ export function start(input?: { key: string; awb: string; polled?: boolean }, de
           [c.id, reminder, handoff],
         )
         await event(db, c.id, 'outreach')
-        return { conversation_id, ...(await reply(db, c.id, greeting)) }
+        return { conversation_id, ...(await reply(db, c.id, opening)) }
       }),
     )
   })
@@ -226,7 +252,9 @@ async function settle(db: DB, c: Case, a: Action, status: 'verified' | 'review' 
     return reply(
       db,
       c.id,
-      status === 'verified' ? summary(c.locale, readAction(a), true) : say(c.locale, status),
+      status === 'verified'
+        ? receipt(c.brand_policy, c.locale, summary(c.locale, readAction(a), true))
+        : say(c.locale, status),
     )
   })
 }
@@ -250,6 +278,7 @@ async function execute(db: DB, c: Case, a: Action, send: typeof fetch) {
     event(db, c.id, 'read_retry', { status }),
   )
   const opting = a.kind === 'opt-out'
+  if (!permitted(c.brand_policy, a.kind)) return settle(db, c, a, 'review')
   if (!opting && (await suppressed(db, c))) {
     await db.query("UPDATE ndr.actions SET state='review' WHERE id=$1", [a.id])
     await desk(db, c.id)
@@ -311,6 +340,7 @@ async function enqueue(
   c: Case,
   choice: Choice | { kind: 'opt-out'; data: Record<string, never> },
 ): Promise<Action> {
+  if (!permitted(c.brand_policy, choice.kind)) throw new Failure(422, 'brand_blocked')
   const id = randomUUID()
   const payload: Record<string, string> =
     choice.kind === 'reattempt'
@@ -395,11 +425,12 @@ export function turn(id: string, text: string, send: typeof fetch = fetch, mode?
         )
         return { messages: last ? [{ text: unseal(last.body) }] : [] }
       }
-      c.locale = language(text, c.locale)
+      c.locale = preferred(c.brand_policy, language(text, c.locale))
       const tms = new Tms(db, unseal(c.credential), send)
       const next = await decide(
         {
           lang: c.locale,
+          policy: c.brand_policy,
           city: c.city_cipher ? unseal(c.city_cipher) : undefined,
           reason: c.reason,
           draft: unpack(c),
@@ -498,7 +529,7 @@ async function capture(db: DB, c: Case, text: string) {
     `UPDATE ndr.conversations SET customer_confirmed=$2,locale=$3,
      state=CASE WHEN state='confirm' AND NOT $2 THEN 'open' ELSE state END,
      proposal=CASE WHEN $2 THEN proposal ELSE NULL END,version=version+1 WHERE id=$1`,
-    [c.id, approved, language(text, c.locale)],
+    [c.id, approved, preferred(c.brand_policy, language(text, c.locale))],
   )
   if (approved) await event(db, c.id, 'customer_confirmed', { actor: 'customer' })
 }
@@ -650,6 +681,7 @@ export function operate(
         const result = await decide(
           {
             lang: c.locale,
+            policy: c.brand_policy,
             reason: c.reason,
             city: c.city_cipher ? unseal(c.city_cipher) : undefined,
             draft: action === 'complete' ? unpack(c) : undefined,
@@ -690,6 +722,19 @@ export function operate(
             /https?:|www\.|otp|password|guarantee|money back|no charge|complimentary/i.test(text)
           )
             throw new Failure(422, 'unsafe_message')
+          const topic = intent(text)
+          const offered =
+            topic === 'prepaid'
+              ? 'payment-mode'
+              : topic === 'return' || topic === 'dispute'
+                ? 'rto'
+                : topic === 'address'
+                  ? 'address'
+                  : topic === 'schedule'
+                    ? 'reattempt'
+                    : null
+          if (offered && !permitted(c.brand_policy, offered))
+            throw new Failure(422, 'brand_blocked')
           await message(db, id, actor, text)
         } else throw new Failure(400, 'invalid_action')
         await db.query(
@@ -727,6 +772,7 @@ export function demoState(id: string) {
       [id],
     )
     return {
+      policy: c.brand_policy,
       voice: c.state === 'open' && !c.owner ? call?.state : undefined,
       locale: c.locale,
       state: c.state,

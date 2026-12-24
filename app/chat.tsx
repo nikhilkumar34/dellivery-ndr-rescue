@@ -21,12 +21,12 @@ import {
   names,
   reasons,
   say,
-  opener,
   type Language,
   type Reason,
   type Phrase,
 } from '../lib/copy'
 import VoiceReminder from './voice-reminder'
+import { baseline, examples, greeting, permitted, preferred, type Policy } from '../lib/brand'
 type Line = { text: string; mine?: boolean; desk?: boolean }
 type Props = { dates: string[]; today: string }
 const titles = [
@@ -44,6 +44,11 @@ const periods = [
 export default function Chat({ dates, today }: Props) {
   const [reason, setReason] = useState<Reason>(reasons[0])
   const [lang, setLang] = useState<Language>('en')
+  const [preview, setPreview] = useState('')
+  const [profiles, setProfiles] = useState<Policy[]>(examples.map(baseline))
+  const [pinned, pin] = useState<Policy | null>(null)
+  const policy = pinned ?? profiles.find((p) => p.brand === preview) ?? baseline()
+  const can = (action: Policy['actions'][number]) => permitted(policy, action)
   const [state, setState] = useState('open')
   const [kind, setKind] = useState('')
   const [date, setDate] = useState(dates.find((d) => d !== today) ?? dates[0])
@@ -63,8 +68,9 @@ export default function Chat({ dates, today }: Props) {
   const closed = done || state === 'stopped'
   const confirming = state === 'confirm'
   const schedule =
-    kind === 'partial' || kind === 'reattempt' || (!kind && reasons.indexOf(reason) < 2)
-  const historyLines: Line[] = lines.length ? lines : [{ text: opener(reason, lang) }]
+    can('reattempt') &&
+    (kind === 'partial' || kind === 'reattempt' || (!kind && reasons.indexOf(reason) < 2))
+  const historyLines: Line[] = lines.length ? lines : [{ text: greeting(policy, lang, reason) }]
   const calendar = lang === 'hi' ? 'hi-IN' : lang === 'ta' ? 'ta-IN' : 'en-IN'
   const interactive = !busy && !closed && !retry
   useEffect(() => {
@@ -75,6 +81,21 @@ export default function Chat({ dates, today }: Props) {
     const selected = location.hash.match(/^#chat=([0-9a-f-]{36})$/i)?.[1]
     if (selected) setId(selected)
   }, [])
+  useEffect(() => {
+    if (id) return
+    const controller = new AbortController()
+    fetch('/api/chat/brands', { signal: controller.signal })
+      .then(async (r) => {
+        if (!r.ok) return
+        const items: Policy[] = await r.json()
+        if (controller.signal.aborted) return
+        setProfiles(items)
+        const active = items.find((p) => p.brand === preview)
+        if (active) setLang((l) => preferred(active, l))
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [id, preview])
   useEffect(() => {
     if (!id || busy || closed) return
     let live = true
@@ -97,6 +118,7 @@ export default function Chat({ dates, today }: Props) {
           })),
         )
         setHuman(ui.human)
+        pin(ui.policy)
         setVoice(ui.voice ?? '')
         setState(ui.state)
         setReason(ui.reason)
@@ -122,6 +144,7 @@ export default function Chat({ dates, today }: Props) {
     setLines([])
     setState('open')
     setId('')
+    pin(null)
     setVoice('')
     setKind('')
     setChanging(false)
@@ -147,10 +170,13 @@ export default function Chat({ dates, today }: Props) {
     try {
       let current = id
       if (!current) {
-        const data = await post('', { reason, language: lang, voice: call })
+        const data = await post('', { reason, language: lang, voice: call, preview })
         current = data.conversation_id
         setId(current)
         setLines(data.messages)
+        pin(data.ui.policy)
+        setLang(data.ui.locale)
+        setState(data.ui.state)
         setVoice(data.ui.voice ?? '')
         if (begin) return
         if (!data.messages.length || data.ui.state !== 'open') {
@@ -159,6 +185,7 @@ export default function Chat({ dates, today }: Props) {
         }
       }
       const { messages, ui } = await post('/' + current, { text })
+      pin(ui.policy)
       setState(ui.state)
       setHuman(ui.human)
       setVoice(ui.voice ?? '')
@@ -211,11 +238,14 @@ export default function Chat({ dates, today }: Props) {
                 }
               }}
             >
-              {languages.map((l, i) => (
-                <option key={l} value={l}>
-                  {names[i]}
-                </option>
-              ))}
+              {languages.map(
+                (l, i) =>
+                  policy.languages.includes(l) && (
+                    <option key={l} value={l}>
+                      {names[i]}
+                    </option>
+                  ),
+              )}
             </select>
           </div>
         </div>
@@ -241,7 +271,7 @@ export default function Chat({ dates, today }: Props) {
                   ? 'The delivery desk will check this case.'
                   : state === 'stopped'
                     ? 'You’ve opted out of chat updates.'
-                    : opener(reason, 'en')}
+                    : greeting(policy, preferred(policy, 'en'), reason)}
             </p>
             <ol>
               <li className="completed">
@@ -262,6 +292,33 @@ export default function Chat({ dates, today }: Props) {
                     : 'Customer response'}
               </li>
             </ol>
+            {!id && (
+              <label className="brand-choice">
+                Demo brand
+                <select
+                  value={preview}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const value = e.target.value
+                    setPreview(value)
+                    setLang(preferred(profiles.find((p) => p.brand === value) ?? baseline(), lang))
+                    reset(reason)
+                  }}
+                >
+                  <option value="">Use TMS brand</option>
+                  {profiles.map((p) => (
+                    <option key={p.brand} value={p.brand}>
+                      {p.brand}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {!!id && policy.brand && (
+              <div className="case-brand">
+                {policy.brand} · {policy.tone} · v{policy.revision}
+              </div>
+            )}
             {!id && (
               <>
                 <button className="begin-demo" disabled={busy} onClick={() => send('', true)}>
@@ -346,16 +403,28 @@ export default function Chat({ dates, today }: Props) {
             )}
             {!human && interactive && (!confirming || changing) && !schedule && (
               <div className="quick">
-                {reason === 'ADDRESS_ISSUE' || kind === 'collect' ? (
+                {(reason === 'ADDRESS_ISSUE' || kind === 'collect') && can('address') ? (
                   <button onClick={() => send(t('addressExample'))}>{t('sample')}</button>
                 ) : (
                   <>
-                    <button onClick={() => send(t('reschedule'))}>{t('reschedule')}</button>
-                    {reason === 'COD_NOT_READY' ? (
+                    {can('reattempt') && (
+                      <button onClick={() => send(t('reschedule'))}>{t('reschedule')}</button>
+                    )}
+                    {reason === 'COD_NOT_READY' && can('payment-mode') ? (
                       <button onClick={() => send(t('online'))}>{t('online')}</button>
                     ) : (
-                      <button onClick={() => send(t('returnOrder'))}>{t('returnOrder')}</button>
+                      can('rto') && (
+                        <button onClick={() => send(t('returnOrder'))}>{t('returnOrder')}</button>
+                      )
                     )}
+                    {can('address') && policy.actions.length < 4 && (
+                      <button onClick={() => send(t('addressExample'))}>{t('sample')}</button>
+                    )}
+                    {reason !== 'COD_NOT_READY' &&
+                      can('payment-mode') &&
+                      policy.actions.length < 4 && (
+                        <button onClick={() => send(t('online'))}>{t('online')}</button>
+                      )}
                   </>
                 )}
               </div>

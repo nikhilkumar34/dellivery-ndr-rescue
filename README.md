@@ -6,6 +6,8 @@
 
 Start with the [20-minute walkthrough](docs/walkthrough.md) for a guided demo. The [release guide](docs/release.md) covers reviewer access, architecture, environment settings, live evidence, Sunday verification and rollback.
 
+**Compare brand policies** by choosing **Cash unavailable** and switching between **Mango Lane** and **Northstar Home** on a new chat. Try `pay online` for each. Open **Brand settings** on the desk to preview and publish changes to tone, languages and actions. See the [G2 walkthrough](docs/brands.md).
+
 **Try a voice reminder** on a new chat and keep the tab open without replying for 12–30 seconds. Answer the incoming in-browser call to hear a recorded reminder in your chosen language. Decline or send **STOP** at any time during the call. This replaces the single text reminder. [Voice setup and testing](docs/voice.md) covers the separate Twilio phone adapter, disabled by default.
 
 Try **Address issue** with the sample address. Change the PIN to `999999`, then send `560038` and check that the other details are preserved. Confirm to save. Use a fresh shipment for another test. Sending **STOP** opts out immediately. Only use fictional data.
