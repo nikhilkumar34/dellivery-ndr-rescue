@@ -12,6 +12,22 @@ import { replay, post } from '../scripts/evaluation/replay.mjs'
 import { score, unitCost, summarize } from '../scripts/evaluation/score.mjs'
 
 const dbTest = process.env.DATABASE_URL ? test : test.skip
+
+dbTest('today morning expires at noon IST without blocking tomorrow morning', async (t) => {
+  const fake = setup(t)
+  let now = Date.parse('2026-12-25T11:59:59+05:30')
+  t.mock.method(Date, 'now', () => now)
+  const c = fake.create(sample)
+  const id = await open(c)
+  assert.match((await send(id, 'today morning')).messages[0].text, /morning/)
+  now += 1000
+  for (const text of ['yes', 'today morning'])
+    assert.deepEqual((await send(id, text)).messages, [{ text: say('en', 'slotExpired') }])
+  assert.equal(c.posts.length, 0)
+  await send(id, 'tomorrow morning')
+  await send(id, 'yes')
+  assert.deepEqual(c.state.next_attempt, { date: '2026-12-26', slot: 'morning' })
+})
 const sample = {
   language: 'en',
   reason_code: 'CUSTOMER_NOT_REACHABLE',
@@ -87,12 +103,12 @@ dbTest(
   'confirmed date expires at IST midnight and a Sunday request cannot silently move',
   async (t) => {
     const fake = setup(t)
-    let now = Date.parse('2026-12-26T18:29:59Z')
+    let now = Date.parse('2026-12-26T14:30:00Z')
     t.mock.method(Date, 'now', () => now)
     const c = fake.create(sample)
     const id = await open(c)
     await send(id, 'today evening')
-    now += 1000
+    now = Date.parse('2026-12-26T18:30:00Z')
     assert.deepEqual((await send(id, 'yes')).messages, [{ text: say('en', 'invalidDate') }])
     assert.deepEqual((await send(id, 'today')).messages, [{ text: say('en', 'invalidDate') }])
     assert.deepEqual((await send(id, 'today morning')).messages, [
@@ -193,7 +209,10 @@ dbTest('Sunday Hindi walkthrough books only the corrected Monday morning slot', 
   assert.match(trace.replies[1][0], /शाम/)
   assert.match(trace.replies[2][0], /सुबह/)
   assert.match(trace.replies[3][0], /सुबह/)
-  assert.deepEqual(trace.remote.posts.map((p) => p.turn), [4])
+  assert.deepEqual(
+    trace.remote.posts.map((p) => p.turn),
+    [4],
+  )
   assert.deepEqual(trace.remote.state.next_attempt, { date: '2026-12-28', slot: 'morning' })
   assert.deepEqual(trace.actions, [{ kind: 'reattempt', state: 'verified' }])
 })

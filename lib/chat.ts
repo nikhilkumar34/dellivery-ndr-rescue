@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { type DB, Failure, locked, seal, transaction, unseal, withClient } from './db'
 import { ingest, provisionDemo, Tms, type Proposal, type Report, type Shipment } from './tms'
-import { allowed } from './schedule'
+import { slotAvailable } from './schedule'
 import { complete, decide, summary, type Choice, type Draft } from './agent'
 import { locale, say, reasons, type Reason, type Language } from './copy'
 import {
@@ -318,7 +318,10 @@ async function execute(db: DB, c: Case, a: Action, send: typeof fetch) {
           current.timeline.some((t) => t.event === 'ADDRESS_UPDATED')))
     )
       break
-    if (a.kind === 'reattempt' && !allowed(a.payload.date))
+    if (
+      a.kind === 'reattempt' &&
+      !slotAvailable(a.payload.date, a.payload.slot as Proposal['slot'])
+    )
       return settle(db, c, a, attempt ? 'review' : 'rejected')
     await event(db, c.id, 'write_attempt', { action: a.id, kind: a.kind, attempt: attempt + 1 })
     try {
@@ -750,7 +753,7 @@ export function operate(
         )
         if (changed.rowCount || !stillOpen(current)) throw new Failure(409, 'review_conflict')
         const choice = readAction(review)
-        if (choice.kind === 'reattempt' && !allowed(choice.data.date))
+        if (choice.kind === 'reattempt' && !slotAvailable(choice.data.date, choice.data.slot))
           throw new Failure(422, 'invalidDate')
         if (choice.kind === 'address' && !(await validatePin(db, c, tms, choice.data.pincode)))
           throw new Failure(422, 'badPin')

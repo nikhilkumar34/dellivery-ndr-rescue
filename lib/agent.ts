@@ -2,7 +2,7 @@ import { dateText, say, type Language, type Phrase, type Reason } from './copy'
 import { baseline, greeting, languageHelp, options, permitted, type Policy } from './brand'
 import { type Address, type AddressDraft, missingAddress, parseAddress } from './address'
 import { intent, language, positive, negative, confirms } from './intent'
-import { allowed, propose, mentionsTime } from './schedule'
+import { allowed, propose, mentionsTime, slotAvailable } from './schedule'
 import type { Proposal } from './tms'
 
 export type Choice =
@@ -101,7 +101,10 @@ export async function decide(
     if (c.ready && complete(draft)) {
       if (!permitted(p, draft.kind)) return blocked()
       if (draft.kind === 'address') return address(draft.data, true)
-      if (draft.kind === 'reattempt' && !allowed(draft.data.date, now)) return ask('invalidDate')
+      if (draft.kind === 'reattempt') {
+        if (!allowed(draft.data.date, now)) return ask('invalidDate')
+        if (!slotAvailable(draft.data.date, draft.data.slot, now)) return ask('slotExpired')
+      }
       return { write: draft, text: '', tag: 'confirmed' }
     }
     if (addressing) return address(previous)
@@ -155,6 +158,7 @@ export async function decide(
     if (!timed) return scheduling()
     const result = propose(text, old, now)
     if (result.ready) return offer({ kind: 'reattempt', data: result.proposal as Proposal })
+    if (result.reply === 'slotExpired') return ask('slotExpired')
     const pending: Draft = { kind: 'partial', data: result.proposal }
     if (result.reply.includes('unavailable') || result.reply.includes('three days.'))
       return ask('invalidDate', pending)

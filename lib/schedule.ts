@@ -7,6 +7,12 @@ export function day(offset = 0, now = Date.now()) {
 export function allowed(date: string, now = Date.now()) {
   return [0, 1, 2, 3].some((i) => day(i, now) === date) && new Date(date).getUTCDay() !== 0
 }
+// Pilot cutoffs in IST. The sandbox only defines slot names.
+const slotEnd: Record<Slot, number> = { morning: 12, afternoon: 17, evening: 21 }
+export function slotAvailable(date: string, slot: Slot, now = Date.now()) {
+  if (!allowed(date, now) || !Object.hasOwn(slotEnd, slot)) return false
+  return date !== day(0, now) || new Date(now + 330 * 60_000).getUTCHours() < slotEnd[slot]
+}
 export function label(date: string) {
   return new Date(date).toLocaleDateString('en-IN', {
     weekday: 'long',
@@ -102,6 +108,7 @@ export function propose(text: string, previous: Partial<Proposal> = {}, now = Da
         'Which day would you like? We deliver today through the next three days, except Sundays.',
     }
   if (!p.slot) return { proposal: p, reply: 'Would you prefer morning, afternoon or evening?' }
+  if (!slotAvailable(p.date, p.slot, now)) return { proposal: {}, reply: 'slotExpired' }
   return {
     proposal: p,
     reply: `Please confirm your delivery for ${label(p.date)}, ${p.slot} (IST). Is that right?`,

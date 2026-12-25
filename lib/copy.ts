@@ -62,6 +62,12 @@ const phrases = {
     'सुबह, दोपहर या शाम?',
     'காலை, மதியம் அல்லது மாலை?',
   ],
+  slotExpired: [
+    'That time slot has passed. Please choose another time or day.',
+    'Yeh time slot beet gaya hai. Doosra time ya din chuniye.',
+    'यह समय बीत गया है। कृपया दूसरा समय या दिन चुनें।',
+    'இந்த நேரம் கடந்துவிட்டது. வேறு நேரம் அல்லது நாளைத் தேர்ந்தெடுங்கள்.',
+  ],
   invalidDate: [
     'That day is unavailable. Please choose today or one of the next three days, excluding Sundays.',
     'Aaj se agle 3 din tak koi din chuniye. Sunday ko delivery nahi hoti.',

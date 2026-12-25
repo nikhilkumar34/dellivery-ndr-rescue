@@ -28,7 +28,8 @@ import {
 import VoiceReminder from './voice-reminder'
 import { baseline, examples, greeting, permitted, preferred, type Policy } from '../lib/brand'
 type Line = { text: string; mine?: boolean; desk?: boolean }
-type Props = { dates: string[]; today: string }
+import { day, slotAvailable } from '../lib/schedule'
+type Props = { initialNow: number }
 const titles = [
   'We missed you',
   'Later delivery',
@@ -41,7 +42,22 @@ const periods = [
   ['afternoon', Sun],
   ['evening', Moon],
 ] as const
-export default function Chat({ dates, today }: Props) {
+export default function Chat({ initialNow }: Props) {
+  const [now, setNow] = useState(initialNow)
+  const today = day(0, now)
+  const dates = [0, 1, 2, 3]
+    .map((offset) => day(offset, now))
+    .filter((d) => periods.some(([name]) => slotAvailable(d, name, now)))
+  useEffect(() => {
+    const refresh = () => setNow(Date.now())
+    refresh()
+    const timer = setInterval(refresh, 1000)
+    window.addEventListener('focus', refresh)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [])
   const [reason, setReason] = useState<Reason>(reasons[0])
   const [lang, setLang] = useState<Language>('en')
   const [preview, setPreview] = useState('')
@@ -51,8 +67,13 @@ export default function Chat({ dates, today }: Props) {
   const can = (action: Policy['actions'][number]) => permitted(policy, action)
   const [state, setState] = useState('open')
   const [kind, setKind] = useState('')
-  const [date, setDate] = useState(dates.find((d) => d !== today) ?? dates[0])
-  const [slot, setSlot] = useState<(typeof periods)[number][0]>('morning')
+  const [selectedDate, setDate] = useState(dates.find((d) => d !== today) ?? dates[0])
+  const [selectedSlot, setSlot] = useState<(typeof periods)[number][0]>('morning')
+  const date = dates.includes(selectedDate) ? selectedDate : dates[0]
+  const availablePeriods = periods.filter(([name]) => slotAvailable(date, name, now))
+  const slot = availablePeriods.some(([name]) => name === selectedSlot)
+    ? selectedSlot
+    : availablePeriods[0]?.[0]
   const [input, setInput] = useState('')
   const [lines, setLines] = useState<Line[]>([])
   const [id, setId] = useState('')
@@ -455,14 +476,21 @@ export default function Chat({ dates, today }: Props) {
                   {t('chooseSlot')} <small>IST</small>
                 </h3>
                 <div className="choices times">
-                  {periods.map(([name, Icon]) => (
+                  {availablePeriods.map(([name, Icon]) => (
                     <button key={name} aria-pressed={slot === name} onClick={() => setSlot(name)}>
                       <Icon size={19} />
                       {t(name)}
                     </button>
                   ))}
                 </div>
-                <button className="primary" onClick={() => send(date + ' ' + t(slot))}>
+                <button
+                  className="primary"
+                  disabled={!slot}
+                  onClick={() => {
+                    if (slot && slotAvailable(date, slot)) void send(date + ' ' + t(slot))
+                    else setNow(Date.now())
+                  }}
+                >
                   {t('reviewTime')} <ArrowRight size={17} />
                 </button>
               </div>
