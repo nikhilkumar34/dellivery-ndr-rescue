@@ -6,11 +6,10 @@ on:
     paths: [.github/workflows/evaluator-keepalive.yml]
   workflow_dispatch:
   schedule:
-    # Stay below Render's 15-minute idle threshold even if one ping is missed.
+    # UTC schedule. The step ends pings at midnight IST after 11 January.
+    # Intervals stay below Render's idle threshold even if one ping is missed.
     - cron: '3,10,17,24,31,38,45,52,59 * 29-31 12 *'
-      timezone: Asia/Kolkata
     - cron: '3,10,17,24,31,38,45,52,59 * 1-11 1 *'
-      timezone: Asia/Kolkata
 
 permissions: {}
 
