@@ -1,0 +1,34 @@
+name: Keep evaluator link warm
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/evaluator-keepalive.yml]
+  workflow_dispatch:
+  schedule:
+    # Stay below Render's 15-minute idle threshold even if one ping is missed.
+    - cron: '3,10,17,24,31,38,45,52,59 * 29-31 12 *'
+      timezone: Asia/Kolkata
+    - cron: '3,10,17,24,31,38,45,52,59 * 1-11 1 *'
+      timezone: Asia/Kolkata
+
+permissions: {}
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Wake the Render app and check health
+        shell: bash
+        run: |
+          # End after the evaluation window on 11 January 2027, India time.
+          if [[ "$(date -u +%s)" -ge "$(date -u -d '2027-01-11 18:30:00 UTC' +%s)" ]]; then
+            echo 'Evaluation window ended.'
+            exit 0
+          fi
+
+          curl --fail --silent --show-error --max-time 25 --retry 3 --retry-delay 5 --retry-max-time 110 \
+            https://dellivery-ndr-rescue-e06q.onrender.com/api/health |
+            python3 -c 'import json, sys; raise SystemExit(0 if json.load(sys.stdin).get("ok") is True else 1)'
+          echo 'Render health check passed.'
