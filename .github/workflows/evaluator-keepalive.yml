@@ -27,7 +27,18 @@ jobs:
             exit 0
           fi
 
-          curl --fail --silent --show-error --max-time 25 --retry 3 --retry-delay 5 --retry-max-time 110 \
-            https://dellivery-ndr-rescue-e06q.onrender.com/api/health |
-            python3 -c 'import json, sys; raise SystemExit(0 if json.load(sys.stdin).get("ok") is True else 1)'
-          echo 'Render health check passed.'
+          deadline=$((SECONDS + 100))
+          while (( SECONDS < deadline )); do
+            if response=$(curl --fail --silent --show-error --max-time 15 \
+              --header 'Cache-Control: no-cache' \
+              https://dellivery-ndr-rescue-e06q.onrender.com/api/health) &&
+              python3 -c 'import json, sys; raise SystemExit(0 if json.load(sys.stdin).get("ok") is True else 1)' \
+                <<< "$response" 2>/dev/null; then
+              echo 'Render health check passed.'
+              exit 0
+            fi
+            echo 'Waiting for Render to return a healthy response.'
+            sleep 8
+          done
+          echo 'Render did not return a healthy response during the startup retry window.' >&2
+          exit 1
